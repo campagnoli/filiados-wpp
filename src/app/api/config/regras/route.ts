@@ -3,11 +3,13 @@ import { isAdminOrCronAuthorized } from '@/lib/auth';
 import {
   achatarTermosAtivos,
   normalizarGruposBusca,
+  normalizarRegrasHorario,
 } from '@/lib/configuracoes';
 import { supabaseAdmin } from '@/lib/supabase';
 
 interface AtualizarRegrasBody {
   gruposBusca?: unknown;
+  regrasHorario?: unknown;
   termosBusca?: unknown;
   descontoMinimoPercentual?: unknown;
   termosPorCiclo?: unknown;
@@ -24,6 +26,7 @@ export async function PUT(request: Request) {
     const body = (await request.json()) as AtualizarRegrasBody;
 
     const grupos = normalizarGruposBusca(body.gruposBusca);
+    const regrasHorario = normalizarRegrasHorario(body.regrasHorario);
     const termosDosGrupos = achatarTermosAtivos(grupos);
 
     const termosFallback = Array.isArray(body.termosBusca)
@@ -94,6 +97,10 @@ export async function PUT(request: Request) {
       payload.grupos_busca = grupos;
     }
 
+    if (regrasHorario.length > 0) {
+      payload.regras_horario = regrasHorario;
+    }
+
     const { error } = await supabaseAdmin
       .from('configuracoes_sistema')
       .upsert(payload, { onConflict: 'id' });
@@ -102,6 +109,7 @@ export async function PUT(request: Request) {
       const tabelaAusente =
         error.message.includes('configuracoes_sistema') ||
         error.message.includes('grupos_busca') ||
+        error.message.includes('regras_horario') ||
         error.message.includes('mensagens_por_execucao') ||
         error.message.includes('intervalo_disparo_minutos') ||
         error.code === '42P01' ||
@@ -111,7 +119,7 @@ export async function PUT(request: Request) {
       return NextResponse.json(
         {
           error: tabelaAusente
-            ? 'Execute as migrations 002_configuracoes.sql, 003_config_disparos.sql e 004_grupos_busca.sql no SQL Editor do Supabase.'
+            ? 'Execute as migrations 002 a 007 no SQL Editor do Supabase.'
             : error.message,
         },
         { status: tabelaAusente ? 400 : 500 },
@@ -122,6 +130,7 @@ export async function PUT(request: Request) {
       status: 'ok',
       regras: {
         gruposBusca: grupos,
+        regrasHorario,
         termosBusca: termos,
         descontoMinimoPercentual: desconto,
         termosPorCiclo: porCiclo,

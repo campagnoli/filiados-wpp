@@ -2,7 +2,11 @@
 
 import Image from 'next/image';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import type { GrupoBusca, UltimaCapturaResumo } from '@/lib/configuracoes';
+import type {
+  GrupoBusca,
+  RegraHorario,
+  UltimaCapturaResumo,
+} from '@/lib/configuracoes';
 import type { StatusDisparo } from '@/types/ofertas';
 
 type AbaId =
@@ -16,6 +20,7 @@ type AbaId =
   | 'usuarios';
 
 type SubAbaConexoes = 'whatsapp' | 'variaveis';
+type SubAbaBusca = 'grupos' | 'horarios';
 
 interface UsuarioAdmin {
   id: string;
@@ -57,6 +62,7 @@ interface StatusResponse {
   };
   regras: {
     gruposBusca: GrupoBusca[];
+    regrasHorario?: RegraHorario[];
     descontoMinimoPercentual: number;
     termosBusca: string[];
     termosPorCiclo: number;
@@ -268,6 +274,7 @@ export function ConfigDashboard() {
   // Dashboard
   const [abaAtiva, setAbaAtiva] = useState<AbaId>('visao-geral');
   const [subAbaConexoes, setSubAbaConexoes] = useState<SubAbaConexoes>('whatsapp');
+  const [subAbaBusca, setSubAbaBusca] = useState<SubAbaBusca>('grupos');
   const [statusData, setStatusData] = useState<StatusResponse | null>(null);
   const [carregandoStatus, setCarregandoStatus] = useState(false);
 
@@ -300,6 +307,32 @@ export function ConfigDashboard() {
   ]);
   const [novoGrupoNome, setNovoGrupoNome] = useState('');
   const [novosTermosPorGrupo, setNovosTermosPorGrupo] = useState<Record<string, string>>({});
+  const [regrasHorarioEditaveis, setRegrasHorarioEditaveis] = useState<RegraHorario[]>([
+    {
+      id: 'manha',
+      nome: 'Manhã',
+      horaInicio: 6,
+      horaFim: 11,
+      grupoIds: ['coisas-para-pets'],
+      ativo: true,
+    },
+    {
+      id: 'tarde',
+      nome: 'Tarde',
+      horaInicio: 12,
+      horaFim: 17,
+      grupoIds: ['coisas-para-casa'],
+      ativo: true,
+    },
+    {
+      id: 'noite',
+      nome: 'Noite / Madrugada (Alternado)',
+      horaInicio: 18,
+      horaFim: 5,
+      grupoIds: ['coisas-para-pets', 'coisas-para-casa'],
+      ativo: true,
+    },
+  ]);
   const [termosPorCiclo, setTermosPorCiclo] = useState(2);
   const [descontoMinimo, setDescontoMinimo] = useState(15);
   const [mensagensPorExecucao, setMensagensPorExecucao] = useState(5);
@@ -349,6 +382,9 @@ export function ConfigDashboard() {
     setStatusData(json);
     if (Array.isArray(json.regras.gruposBusca) && json.regras.gruposBusca.length > 0) {
       setGruposEditaveis(json.regras.gruposBusca);
+    }
+    if (Array.isArray(json.regras.regrasHorario) && json.regras.regrasHorario.length > 0) {
+      setRegrasHorarioEditaveis(json.regras.regrasHorario);
     }
     setTermosPorCiclo(json.regras.termosPorCiclo);
     setDescontoMinimo(json.regras.descontoMinimoPercentual);
@@ -773,6 +809,48 @@ export function ConfigDashboard() {
     );
   }
 
+  function adicionarFaixaHorario() {
+    setRegrasHorarioEditaveis((prev) => [
+      ...prev,
+      {
+        id: `faixa-${Date.now()}`,
+        nome: 'Nova Faixa',
+        horaInicio: 8,
+        horaFim: 12,
+        grupoIds: gruposEditaveis.filter((g) => g.ativo).map((g) => g.id),
+        ativo: true,
+      },
+    ]);
+  }
+
+  function atualizarFaixaHorario(
+    faixaId: string,
+    patch: Partial<RegraHorario>,
+  ) {
+    setRegrasHorarioEditaveis((prev) =>
+      prev.map((f) => (f.id === faixaId ? { ...f, ...patch } : f)),
+    );
+  }
+
+  function alternarGrupoNaFaixa(faixaId: string, grupoId: string) {
+    setRegrasHorarioEditaveis((prev) =>
+      prev.map((f) => {
+        if (f.id !== faixaId) return f;
+        const existe = f.grupoIds.includes(grupoId);
+        return {
+          ...f,
+          grupoIds: existe
+            ? f.grupoIds.filter((id) => id !== grupoId)
+            : [...f.grupoIds, grupoId],
+        };
+      }),
+    );
+  }
+
+  function excluirFaixaHorario(faixaId: string) {
+    setRegrasHorarioEditaveis((prev) => prev.filter((f) => f.id !== faixaId));
+  }
+
   const totalTermosAtivos = gruposEditaveis
     .filter((g) => g.ativo)
     .reduce((acc, g) => acc + g.termos.length, 0);
@@ -788,6 +866,7 @@ export function ConfigDashboard() {
         credentials: 'same-origin',
         body: JSON.stringify({
           gruposBusca: gruposEditaveis,
+          regrasHorario: regrasHorarioEditaveis,
           descontoMinimoPercentual: descontoMinimo,
           termosPorCiclo,
           mensagensPorExecucao,
@@ -811,6 +890,9 @@ export function ConfigDashboard() {
       if (json.regras) {
         if (Array.isArray(json.regras.gruposBusca) && json.regras.gruposBusca.length > 0) {
           setGruposEditaveis(json.regras.gruposBusca);
+        }
+        if (Array.isArray(json.regras.regrasHorario) && json.regras.regrasHorario.length > 0) {
+          setRegrasHorarioEditaveis(json.regras.regrasHorario);
         }
         setTermosPorCiclo(json.regras.termosPorCiclo);
         setDescontoMinimo(json.regras.descontoMinimoPercentual);
@@ -1849,9 +1931,36 @@ export function ConfigDashboard() {
           </div>
         )}
 
-        {/* ABA 4: GRUPOS DE BUSCA */}
+        {/* ABA 4: GRUPOS DE BUSCA E HORÁRIOS */}
         {abaAtiva === 'busca' && (
           <div className="space-y-6">
+            <div className="flex flex-wrap gap-2 rounded-xl border border-zinc-200 bg-white p-1.5 w-full sm:w-fit">
+              <button
+                type="button"
+                onClick={() => setSubAbaBusca('grupos')}
+                className={`flex-1 sm:flex-none rounded-lg px-4 py-2 text-xs font-semibold transition ${
+                  subAbaBusca === 'grupos'
+                    ? 'bg-[#162C4E] text-white'
+                    : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
+                }`}
+              >
+                Grupos &amp; Itens
+              </button>
+              <button
+                type="button"
+                onClick={() => setSubAbaBusca('horarios')}
+                className={`flex-1 sm:flex-none rounded-lg px-4 py-2 text-xs font-semibold transition ${
+                  subAbaBusca === 'horarios'
+                    ? 'bg-[#162C4E] text-white'
+                    : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
+                }`}
+              >
+                Horários do Dia
+              </button>
+            </div>
+
+            {subAbaBusca === 'grupos' && (
+              <>
             <div className="rounded-xl border border-zinc-200 bg-white p-6 space-y-5">
               <div>
                 <h2 className="text-base font-semibold text-zinc-900">
@@ -2034,6 +2143,169 @@ export function ConfigDashboard() {
                 </div>
               )}
             </div>
+              </>
+            )}
+
+            {subAbaBusca === 'horarios' && (
+              <div className="space-y-6">
+                <div className="rounded-xl border border-zinc-200 bg-white p-6 space-y-4">
+                  <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                    <div>
+                      <h2 className="text-base font-semibold text-zinc-900">
+                        Programação por Horário do Dia (Horário de Brasília)
+                      </h2>
+                      <p className="mt-1 text-sm text-zinc-500">
+                        Defina quais grupos de busca rodam em cada período. Quando mais de um grupo é marcado na mesma faixa, o sistema alterna entre eles automaticamente.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={adicionarFaixaHorario}
+                      className="w-full shrink-0 rounded-lg bg-[#162C4E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1e3a66] sm:w-auto"
+                    >
+                      + Adicionar Faixa
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-4">
+                  {regrasHorarioEditaveis.map((faixa) => (
+                    <div
+                      key={faixa.id}
+                      className={`rounded-xl border p-5 space-y-4 transition ${
+                        faixa.ativo
+                          ? 'border-zinc-200 bg-white'
+                          : 'border-zinc-200 bg-zinc-50/70 opacity-75'
+                      }`}
+                    >
+                      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                        <div className="flex flex-1 flex-wrap items-center gap-3">
+                          <input
+                            type="text"
+                            value={faixa.nome}
+                            onChange={(e) =>
+                              atualizarFaixaHorario(faixa.id, { nome: e.target.value })
+                            }
+                            placeholder="Nome da faixa (ex.: Manhã)"
+                            className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm font-semibold text-zinc-900 focus:border-zinc-900 focus:outline-none sm:w-64"
+                          />
+
+                          <div className="flex items-center gap-2 text-xs text-zinc-700">
+                            <span>Das</span>
+                            <select
+                              value={faixa.horaInicio}
+                              onChange={(e) =>
+                                atualizarFaixaHorario(faixa.id, {
+                                  horaInicio: Number(e.target.value),
+                                })
+                              }
+                              className="rounded-lg border border-zinc-300 bg-white px-2 py-1.5 font-mono text-xs text-zinc-900"
+                            >
+                              {Array.from({ length: 24 }, (_, h) => (
+                                <option key={h} value={h}>
+                                  {String(h).padStart(2, '0')}h
+                                </option>
+                              ))}
+                            </select>
+                            <span>às</span>
+                            <select
+                              value={faixa.horaFim}
+                              onChange={(e) =>
+                                atualizarFaixaHorario(faixa.id, {
+                                  horaFim: Number(e.target.value),
+                                })
+                              }
+                              className="rounded-lg border border-zinc-300 bg-white px-2 py-1.5 font-mono text-xs text-zinc-900"
+                            >
+                              {Array.from({ length: 24 }, (_, h) => (
+                                <option key={h} value={h}>
+                                  {String(h).padStart(2, '0')}h59
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              atualizarFaixaHorario(faixa.id, { ativo: !faixa.ativo })
+                            }
+                            className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                              faixa.ativo
+                                ? 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20'
+                                : 'bg-zinc-200 text-zinc-600'
+                            }`}
+                          >
+                            {faixa.ativo ? 'Ativa' : 'Pausada'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => excluirFaixaHorario(faixa.id)}
+                            className="rounded-lg px-2 py-0.5 text-xs font-medium text-red-600 hover:bg-red-50"
+                          >
+                            Excluir
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <p className="mb-2 text-xs font-medium text-zinc-600">
+                          Grupos que serão buscados nesta faixa:
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {gruposEditaveis.map((grupo) => {
+                            const marcado = faixa.grupoIds.includes(grupo.id);
+                            return (
+                              <button
+                                key={grupo.id}
+                                type="button"
+                                onClick={() => alternarGrupoNaFaixa(faixa.id, grupo.id)}
+                                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                                  marcado
+                                    ? 'border-[#162C4E] bg-[#162C4E] text-white'
+                                    : 'border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100'
+                                }`}
+                              >
+                                <span>{marcado ? '✓' : '+'}</span>
+                                <span>{grupo.nome}</span>
+                                {!grupo.ativo && (
+                                  <span className="opacity-70">(pausado)</span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="rounded-xl border border-zinc-200 bg-white p-6 space-y-4">
+                  <button
+                    type="button"
+                    disabled={salvandoRegras || totalTermosAtivos === 0}
+                    onClick={() => void salvarRegras()}
+                    className="w-full rounded-lg bg-[#162C4E] px-4 py-2 text-sm font-medium text-white hover:bg-[#1e3a66] disabled:opacity-50 sm:w-auto"
+                  >
+                    {salvandoRegras ? 'Salvando...' : 'Salvar Programação de Horários'}
+                  </button>
+
+                  {feedbackRegras && (
+                    <div
+                      className={`rounded-lg px-4 py-3 text-xs font-medium ${
+                        feedbackRegras.tipo === 'ok'
+                          ? 'bg-emerald-50 text-emerald-800'
+                          : 'bg-red-50 text-red-700'
+                      }`}
+                    >
+                      {feedbackRegras.texto}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         )}
 

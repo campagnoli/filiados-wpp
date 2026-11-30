@@ -12,6 +12,42 @@ export interface GrupoBusca {
   termos: string[];
 }
 
+export interface RegraHorario {
+  id: string;
+  nome: string;
+  horaInicio: number;
+  horaFim: number;
+  grupoIds: string[];
+  ativo: boolean;
+}
+
+export const REGRAS_HORARIO_PADRAO: RegraHorario[] = [
+  {
+    id: 'manha',
+    nome: 'Manhã',
+    horaInicio: 6,
+    horaFim: 11,
+    grupoIds: ['coisas-para-pets'],
+    ativo: true,
+  },
+  {
+    id: 'tarde',
+    nome: 'Tarde',
+    horaInicio: 12,
+    horaFim: 17,
+    grupoIds: ['coisas-para-casa'],
+    ativo: true,
+  },
+  {
+    id: 'noite',
+    nome: 'Noite / Madrugada (Alternado)',
+    horaInicio: 18,
+    horaFim: 5,
+    grupoIds: ['coisas-para-pets', 'coisas-para-casa'],
+    ativo: true,
+  },
+];
+
 export const GRUPOS_BUSCA_PADRAO: GrupoBusca[] = [
   {
     id: 'coisas-para-casa',
@@ -51,6 +87,7 @@ export interface UltimaCapturaResumo {
 
 export interface ConfiguracoesAtivas {
   gruposBusca: GrupoBusca[];
+  regrasHorario: RegraHorario[];
   termosBusca: string[];
   descontoMinimoPercentual: number;
   termosPorCiclo: number;
@@ -95,16 +132,108 @@ export function normalizarGruposBusca(raw: unknown): GrupoBusca[] {
   return grupos;
 }
 
+export function normalizarRegrasHorario(raw: unknown): RegraHorario[] {
+  if (!Array.isArray(raw)) return [];
+
+  const regras: RegraHorario[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const nome = typeof obj.nome === 'string' ? obj.nome.trim() : '';
+    if (!nome) continue;
+
+    const horaInicio = Number(obj.horaInicio);
+    const horaFim = Number(obj.horaFim);
+    if (
+      !Number.isInteger(horaInicio) ||
+      horaInicio < 0 ||
+      horaInicio > 23 ||
+      !Number.isInteger(horaFim) ||
+      horaFim < 0 ||
+      horaFim > 23
+    ) {
+      continue;
+    }
+
+    const id =
+      typeof obj.id === 'string' && obj.id.trim()
+        ? obj.id.trim()
+        : `faixa-${regras.length + 1}`;
+    const ativo = typeof obj.ativo === 'boolean' ? obj.ativo : true;
+    const grupoIds = Array.isArray(obj.grupoIds)
+      ? Array.from(new Set(obj.grupoIds.map((g) => String(g).trim()).filter(Boolean)))
+      : [];
+
+    regras.push({ id, nome, horaInicio, horaFim, grupoIds, ativo });
+  }
+
+  return regras;
+}
+
 export function achatarTermosAtivos(grupos: GrupoBusca[]): string[] {
+  const ativos = grupos.filter((g) => g.ativo && g.termos.length > 0);
+  if (ativos.length === 0) return [];
+
   const termos = new Set<string>();
-  for (const grupo of grupos) {
-    if (!grupo.ativo) continue;
-    for (const termo of grupo.termos) {
-      const limpo = termo.trim();
-      if (limpo) termos.add(limpo);
+  const maxLen = Math.max(...ativos.map((g) => g.termos.length));
+
+  // Intercala os termos entre os grupos ativos para alternar automaticamente
+  for (let i = 0; i < maxLen; i++) {
+    for (const grupo of ativos) {
+      const termo = grupo.termos[i]?.trim();
+      if (termo) termos.add(termo);
     }
   }
+
   return Array.from(termos);
+}
+
+export function obterHoraAtualBrasilia(): number {
+  const formatted = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Sao_Paulo',
+    hour: 'numeric',
+    hour12: false,
+  }).format(new Date());
+  const hora = Number(formatted) % 24;
+  return Number.isFinite(hora) ? hora : new Date().getUTCHours();
+}
+
+function horarioPertenceAFaixa(hora: number, inicio: number, fim: number): boolean {
+  if (inicio <= fim) {
+    return hora >= inicio && hora <= fim;
+  }
+  return hora >= inicio || hora <= fim;
+}
+
+/**
+ * Retorna os termos ativos para a faixa de horário atual (Brasília),
+ * com fallback para todos os grupos ativos caso nenhuma faixa corresponda.
+ */
+export function obterTermosParaHorario(
+  gruposBusca: GrupoBusca[],
+  regrasHorario: RegraHorario[],
+  horaAtual = obterHoraAtualBrasilia(),
+): { termos: string[]; faixaAtiva: RegraHorario | null } {
+  const faixasAtivas = regrasHorario.filter((r) => r.ativo);
+  const faixaCorrespondente =
+    faixasAtivas.find((r) =>
+      horarioPertenceAFaixa(horaAtual, r.horaInicio, r.horaFim),
+    ) ?? null;
+
+  if (faixaCorrespondente && faixaCorrespondente.grupoIds.length > 0) {
+    const gruposDaFaixa = gruposBusca.filter(
+      (g) => g.ativo && faixaCorrespondente.grupoIds.includes(g.id),
+    );
+    const termosDaFaixa = achatarTermosAtivos(gruposDaFaixa);
+    if (termosDaFaixa.length > 0) {
+      return { termos: termosDaFaixa, faixaAtiva: faixaCorrespondente };
+    }
+  }
+
+  return {
+    termos: achatarTermosAtivos(gruposBusca),
+    faixaAtiva: faixaCorrespondente,
+  };
 }
 
 /**
@@ -161,6 +290,7 @@ export async function registrarExecucaoCaptura(
 export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
   const fallback: ConfiguracoesAtivas = {
     gruposBusca: GRUPOS_BUSCA_PADRAO,
+    regrasHorario: REGRAS_HORARIO_PADRAO,
     termosBusca: achatarTermosAtivos(GRUPOS_BUSCA_PADRAO),
     descontoMinimoPercentual: DESCONTO_MINIMO_PERCENTUAL,
     termosPorCiclo: 2,
@@ -184,12 +314,17 @@ export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
     }
 
     const gruposDoBanco = normalizarGruposBusca(data.grupos_busca);
+    const regrasHorarioDoBanco = normalizarRegrasHorario(data.regras_horario);
     const termosLegacy = Array.isArray(data.termos_busca)
       ? data.termos_busca.map((t: unknown) => String(t).trim()).filter(Boolean)
       : [...TERMOS_BUSCA];
 
     const gruposBusca =
       gruposDoBanco.length > 0 ? gruposDoBanco : GRUPOS_BUSCA_PADRAO;
+    const regrasHorario =
+      regrasHorarioDoBanco.length > 0
+        ? regrasHorarioDoBanco
+        : REGRAS_HORARIO_PADRAO;
 
     const termosAtivosDosGrupos = achatarTermosAtivos(gruposBusca);
     const termosBusca =
@@ -214,6 +349,7 @@ export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
 
     return {
       gruposBusca,
+      regrasHorario,
       termosBusca,
       descontoMinimoPercentual:
         Number.isFinite(desconto) && desconto >= 1 && desconto <= 95
