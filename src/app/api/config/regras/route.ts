@@ -33,6 +33,8 @@ interface AtualizarRegrasBody {
   silencioFim?: unknown;
   geminiCopyAtiva?: unknown;
   geminiInstrucaoExtra?: unknown;
+  geminiModelo?: unknown;
+  geminiApiKey?: unknown;
 }
 
 export async function PUT(request: Request) {
@@ -107,6 +109,14 @@ export async function PUT(request: Request) {
       typeof body.geminiInstrucaoExtra === 'string'
         ? body.geminiInstrucaoExtra.trim()
         : '';
+    const geminiModelo =
+      typeof body.geminiModelo === 'string' && body.geminiModelo.trim()
+        ? body.geminiModelo.trim()
+        : 'gemini-3.5-flash-lite';
+    const geminiApiKey =
+      typeof body.geminiApiKey === 'string' && body.geminiApiKey.trim()
+        ? body.geminiApiKey.trim()
+        : undefined;
 
     if (termos.length === 0) {
       return NextResponse.json(
@@ -175,8 +185,13 @@ export async function PUT(request: Request) {
       silencio_fim: Number.isInteger(silencioFim) ? silencioFim : 7,
       gemini_copy_ativa: geminiCopyAtiva,
       gemini_instrucao_extra: geminiInstrucaoExtra,
+      gemini_modelo: geminiModelo,
       atualizado_em: new Date().toISOString(),
     };
+
+    if (geminiApiKey) {
+      payload.gemini_api_key = geminiApiKey;
+    }
 
     if (grupos.length > 0) {
       payload.grupos_busca = grupos;
@@ -237,6 +252,7 @@ export async function PUT(request: Request) {
         silencioFim,
         geminiCopyAtiva,
         geminiInstrucaoExtra,
+        geminiModelo,
         origem: 'supabase',
       },
     });

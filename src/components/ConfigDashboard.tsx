@@ -19,6 +19,7 @@ type AbaId =
   | 'historico'
   | 'conexoes'
   | 'cadencia'
+  | 'gemini'
   | 'busca'
   | 'desconto'
   | 'cron'
@@ -88,6 +89,9 @@ interface StatusResponse {
     silencioFim?: number;
     geminiCopyAtiva?: boolean;
     geminiInstrucaoExtra?: string;
+    geminiModelo?: string;
+    geminiKeyConfigurada?: boolean;
+    geminiUltimoErro?: string | null;
     ultimaCapturaResumo?: UltimaCapturaResumo | null;
     origem: 'supabase' | 'padrao';
   };
@@ -123,6 +127,7 @@ const ABAS: Array<{ id: AbaId; label: string }> = [
   { id: 'historico', label: 'Histórico' },
   { id: 'conexoes', label: 'Conexões e WhatsApp' },
   { id: 'cadencia', label: 'Cadência e Mensagem' },
+  { id: 'gemini', label: 'Gemini IA' },
   { id: 'busca', label: 'Grupos de Busca' },
   { id: 'desconto', label: 'Filtros e Preço' },
   { id: 'cron', label: 'Cron Job' },
@@ -163,6 +168,12 @@ function IconeAba({ id }: { id: AbaId }) {
         <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
           <circle cx="12" cy="12" r="10" />
           <path d="M12 6v6l4 2" />
+        </svg>
+      );
+    case 'gemini':
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <path d="m12 3 1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3Z" />
         </svg>
       );
     case 'busca':
@@ -398,8 +409,19 @@ export function ConfigDashboard() {
   const [silencioFim, setSilencioFim] = useState(7);
   const [geminiCopyAtiva, setGeminiCopyAtiva] = useState(true);
   const [geminiInstrucaoExtra, setGeminiInstrucaoExtra] = useState('');
+  const [geminiModelo, setGeminiModelo] = useState('gemini-3.5-flash-lite');
+  const [geminiApiKeyInput, setGeminiApiKeyInput] = useState('');
+  const [geminiTituloTeste, setGeminiTituloTeste] = useState(
+    'Jogo de Toalhas de Banho 4 Peças 100% Algodão',
+  );
   const [testandoGemini, setTestandoGemini] = useState(false);
-  const [resultadoGemini, setResultadoGemini] = useState<string | null>(null);
+  const [resultadoGemini, setResultadoGemini] = useState<{
+    ok: boolean;
+    chamada?: string;
+    preview?: string;
+    erro?: string;
+    modelo?: string;
+  } | null>(null);
 
   // Histórico de Ofertas
   const [historicoItens, setHistoricoItens] = useState<HistoricoOfertaRow[]>([]);
@@ -503,6 +525,9 @@ export function ConfigDashboard() {
     }
     if (typeof json.regras.geminiInstrucaoExtra === 'string') {
       setGeminiInstrucaoExtra(json.regras.geminiInstrucaoExtra);
+    }
+    if (typeof json.regras.geminiModelo === 'string' && json.regras.geminiModelo) {
+      setGeminiModelo(json.regras.geminiModelo);
     }
   }, []);
 
@@ -1072,6 +1097,8 @@ export function ConfigDashboard() {
           silencioFim,
           geminiCopyAtiva,
           geminiInstrucaoExtra,
+          geminiModelo,
+          geminiApiKey: geminiApiKeyInput.trim() || undefined,
         }),
       });
 
@@ -1243,19 +1270,32 @@ export function ConfigDashboard() {
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
         body: JSON.stringify({
-          titulo: 'Jogo de Toalhas de Banho 4 Peças 100% Algodão',
+          titulo: geminiTituloTeste,
+          modelo: geminiModelo,
+          apiKey: geminiApiKeyInput.trim() || undefined,
           instrucaoExtra: geminiInstrucaoExtra,
         }),
       });
       const json = (await res.json().catch(() => ({}))) as {
         chamadaGerada?: string;
+        mensagemCompletaPreview?: string;
+        modeloUsado?: string;
         error?: string;
       };
       if (!res.ok) {
-        setResultadoGemini(`Erro: ${json.error ?? 'Falha ao testar Gemini.'}`);
+        setResultadoGemini({
+          ok: false,
+          erro: json.error ?? 'Falha ao testar Gemini.',
+          modelo: json.modeloUsado,
+        });
         return;
       }
-      setResultadoGemini(`Exemplo gerado: "${json.chamadaGerada}"`);
+      setResultadoGemini({
+        ok: true,
+        chamada: json.chamadaGerada,
+        preview: json.mensagemCompletaPreview,
+        modelo: json.modeloUsado,
+      });
     } finally {
       setTestandoGemini(false);
     }
@@ -2529,67 +2569,6 @@ export function ConfigDashboard() {
                 <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
                   <div>
                     <p className="text-sm font-medium text-zinc-800">
-                      Copy Criativa com IA (Gemini 3.5 Flash-Lite)
-                    </p>
-                    <p className="text-xs text-zinc-500">
-                      Substitui o título bruto da loja por uma chamada envolvente (ex.: &ldquo;Para sair sequinho do banho!&rdquo;).
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setGeminiCopyAtiva((prev) => !prev)}
-                    className={`w-fit rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
-                      geminiCopyAtiva
-                        ? 'bg-[#162C4E] text-white'
-                        : 'bg-zinc-200 text-zinc-700'
-                    }`}
-                  >
-                    {geminiCopyAtiva ? 'Gemini Ativo' : 'Desativado'}
-                  </button>
-                </div>
-
-                {geminiCopyAtiva && (
-                  <div className="space-y-2.5">
-                    <div>
-                      <label
-                        htmlFor="gemini-instrucao"
-                        className="block text-xs font-medium text-zinc-700"
-                      >
-                        Instrução de tom para a IA (opcional)
-                      </label>
-                      <input
-                        id="gemini-instrucao"
-                        type="text"
-                        value={geminiInstrucaoExtra}
-                        onChange={(e) => setGeminiInstrucaoExtra(e.target.value)}
-                        placeholder="Ex.: Tom divertido e acolhedor, focado em casa e pets"
-                        className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                      />
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-3">
-                      <button
-                        type="button"
-                        disabled={testandoGemini}
-                        onClick={() => void testarGeminiCopy()}
-                        className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-medium text-zinc-800 hover:bg-zinc-100 disabled:opacity-50"
-                      >
-                        {testandoGemini ? 'Gerando...' : 'Testar Copy com Gemini'}
-                      </button>
-                      {resultadoGemini && (
-                        <span className="text-xs font-medium text-zinc-700">
-                          {resultadoGemini}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div className="border-t border-zinc-100 pt-4 space-y-3">
-                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-                  <div>
-                    <p className="text-sm font-medium text-zinc-800">
                       Horário de Silêncio (Não Perturbe)
                     </p>
                     <p className="text-xs text-zinc-500">
@@ -2676,6 +2655,239 @@ export function ConfigDashboard() {
                 {feedbackRegras.texto}
               </div>
             )}
+          </div>
+        )}
+
+        {/* ABA: GEMINI IA */}
+        {abaAtiva === 'gemini' && (
+          <div className="space-y-6">
+            <div className="rounded-xl border border-zinc-200 bg-white p-6 space-y-5">
+              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                <div>
+                  <div className="flex items-center gap-2.5">
+                    <h2 className="text-base font-semibold text-zinc-900">
+                      Copy Criativa com Google Gemini
+                    </h2>
+                    <BadgeStatus
+                      ativo={Boolean(
+                        statusData?.regras.geminiKeyConfigurada ||
+                          statusData?.integracoes.gemini ||
+                          geminiApiKeyInput.trim(),
+                      )}
+                    />
+                  </div>
+                  <p className="mt-1 text-sm text-zinc-500">
+                    Gera uma chamada envolvente no lugar de &ldquo;OFERTA ENCONTRADA!&rdquo; e do título bruto do marketplace.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setGeminiCopyAtiva((prev) => !prev)}
+                  className={`w-fit shrink-0 rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+                    geminiCopyAtiva
+                      ? 'bg-[#162C4E] text-white'
+                      : 'bg-zinc-200 text-zinc-700'
+                  }`}
+                >
+                  {geminiCopyAtiva ? 'Gemini Ativo' : 'Gemini Desativado'}
+                </button>
+              </div>
+
+              {statusData?.regras.geminiUltimoErro && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
+                  <strong>Último erro registrado no envio automático:</strong>{' '}
+                  {statusData.regras.geminiUltimoErro}
+                </div>
+              )}
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="gemini-modelo-select"
+                    className="block text-xs font-medium text-zinc-700"
+                  >
+                    Modelo do Gemini
+                  </label>
+                  <select
+                    id="gemini-modelo-select"
+                    value={
+                      [
+                        'gemini-3.5-flash-lite',
+                        'gemini-3.1-flash-lite',
+                        'gemini-2.5-flash-lite',
+                        'gemini-2.5-flash',
+                      ].includes(geminiModelo)
+                        ? geminiModelo
+                        : 'custom'
+                    }
+                    onChange={(e) => {
+                      if (e.target.value !== 'custom') {
+                        setGeminiModelo(e.target.value);
+                      }
+                    }}
+                    className="mt-1.5 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
+                  >
+                    <option value="gemini-3.5-flash-lite">
+                      gemini-3.5-flash-lite (Recomendado)
+                    </option>
+                    <option value="gemini-3.1-flash-lite">
+                      gemini-3.1-flash-lite
+                    </option>
+                    <option value="gemini-2.5-flash-lite">
+                      gemini-2.5-flash-lite
+                    </option>
+                    <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+                    <option value="custom">Outro modelo (digitar abaixo)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="gemini-modelo-texto"
+                    className="block text-xs font-medium text-zinc-700"
+                  >
+                    Código exato do modelo (editável)
+                  </label>
+                  <input
+                    id="gemini-modelo-texto"
+                    type="text"
+                    value={geminiModelo}
+                    onChange={(e) => setGeminiModelo(e.target.value)}
+                    placeholder="Ex.: gemini-3.5-flash-lite"
+                    className="mt-1.5 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 font-mono text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="gemini-api-key"
+                  className="block text-xs font-medium text-zinc-700"
+                >
+                  API Key do Google Gemini (opcional se já estiver na Vercel)
+                </label>
+                <p className="mt-0.5 text-xs text-zinc-500">
+                  {statusData?.regras.geminiKeyConfigurada
+                    ? 'Já existe uma chave configurada. Só preencha abaixo se quiser substituir.'
+                    : 'Cole sua chave do Google AI Studio (aistudio.google.com) para salvar direto pelo painel.'}
+                </p>
+                <input
+                  id="gemini-api-key"
+                  type="password"
+                  value={geminiApiKeyInput}
+                  onChange={(e) => setGeminiApiKeyInput(e.target.value)}
+                  placeholder="AIzaSy..."
+                  className="mt-1.5 w-full max-w-md rounded-lg border border-zinc-300 bg-white px-3 py-2 font-mono text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="gemini-instrucao-tab"
+                  className="block text-xs font-medium text-zinc-700"
+                >
+                  Instrução de tom / estilo para a IA
+                </label>
+                <textarea
+                  id="gemini-instrucao-tab"
+                  rows={3}
+                  value={geminiInstrucaoExtra}
+                  onChange={(e) => setGeminiInstrucaoExtra(e.target.value)}
+                  placeholder="Ex.: Tom divertido, direto e acolhedor para promoções de casa, beleza e pets."
+                  className="mt-1.5 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 border-t border-zinc-100 pt-4">
+                <button
+                  type="button"
+                  disabled={salvandoRegras}
+                  onClick={() => void salvarRegras()}
+                  className="w-full rounded-lg bg-[#162C4E] px-4 py-2 text-sm font-medium text-white hover:bg-[#1e3a66] disabled:opacity-50 sm:w-auto"
+                >
+                  {salvandoRegras ? 'Salvando...' : 'Salvar Configurações do Gemini'}
+                </button>
+              </div>
+
+              {feedbackRegras && (
+                <div
+                  className={`rounded-lg px-4 py-3 text-xs font-medium ${
+                    feedbackRegras.tipo === 'ok'
+                      ? 'bg-emerald-50 text-emerald-800'
+                      : 'bg-red-50 text-red-700'
+                  }`}
+                >
+                  {feedbackRegras.texto}
+                </div>
+              )}
+            </div>
+
+            {/* Teste Interativo do Gemini */}
+            <div className="rounded-xl border border-zinc-200 bg-white p-6 space-y-4">
+              <div>
+                <h3 className="text-base font-semibold text-zinc-900">
+                  Testar Gemini na Prática
+                </h3>
+                <p className="mt-1 text-sm text-zinc-500">
+                  Digite o título de qualquer produto para testar sua chave, o modelo escolhido e ver como a mensagem final chegará no WhatsApp.
+                </p>
+              </div>
+
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <input
+                  type="text"
+                  value={geminiTituloTeste}
+                  onChange={(e) => setGeminiTituloTeste(e.target.value)}
+                  placeholder="Título do produto para testar..."
+                  className="flex-1 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={testandoGemini || !geminiTituloTeste.trim()}
+                  onClick={() => void testarGeminiCopy()}
+                  className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  {testandoGemini ? 'Gerando...' : 'Testar Gemini'}
+                </button>
+              </div>
+
+              {resultadoGemini && (
+                <div
+                  className={`rounded-xl border p-4 space-y-3 ${
+                    resultadoGemini.ok
+                      ? 'border-emerald-200 bg-emerald-50/50'
+                      : 'border-red-200 bg-red-50'
+                  }`}
+                >
+                  {resultadoGemini.ok ? (
+                    <>
+                      <p className="text-xs font-semibold text-emerald-800">
+                        Sucesso com {resultadoGemini.modelo} — Chamada gerada:
+                      </p>
+                      <p className="text-sm font-bold text-zinc-900">
+                        {resultadoGemini.chamada}
+                      </p>
+                      {resultadoGemini.preview && (
+                        <div>
+                          <p className="mb-1 text-xs font-medium text-zinc-500">
+                            Prévia no WhatsApp:
+                          </p>
+                          <pre className="whitespace-pre-wrap rounded-lg border border-zinc-200 bg-white p-3 font-sans text-xs text-zinc-800">
+                            {resultadoGemini.preview}
+                          </pre>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <p className="text-xs font-medium text-red-700">
+                      Erro ao chamar Gemini ({resultadoGemini.modelo ?? geminiModelo}):{' '}
+                      {resultadoGemini.erro}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         )}
 

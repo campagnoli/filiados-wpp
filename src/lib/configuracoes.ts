@@ -114,6 +114,10 @@ export interface ConfiguracoesAtivas {
   silencioFim: number;
   geminiCopyAtiva: boolean;
   geminiInstrucaoExtra: string;
+  geminiModelo: string;
+  geminiApiKey?: string | null;
+  geminiKeyConfigurada: boolean;
+  geminiUltimoErro: string | null;
   proximoIndiceBusca?: number;
   ultimaCapturaResumo: UltimaCapturaResumo | null;
   whatsappTargetJid: string | null;
@@ -334,6 +338,19 @@ export function selecionarGrupoETermosDaCaptura(
   };
 }
 
+export async function registrarErroGemini(
+  erro: string | null,
+): Promise<void> {
+  try {
+    await supabaseAdmin
+      .from('configuracoes_sistema')
+      .update({ gemini_ultimo_erro: erro })
+      .eq('id', 1);
+  } catch {
+    // Silencioso caso a migration 012 ainda não tenha sido executada
+  }
+}
+
 export async function registrarExecucaoCaptura(
   proximoIndice: number,
   resumo: UltimaCapturaResumo,
@@ -376,6 +393,10 @@ export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
     silencioFim: 7,
     geminiCopyAtiva: true,
     geminiInstrucaoExtra: '',
+    geminiModelo: 'gemini-3.5-flash-lite',
+    geminiApiKey: process.env.GEMINI_API_KEY?.trim() || null,
+    geminiKeyConfigurada: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    geminiUltimoErro: null,
     proximoIndiceBusca: undefined,
     ultimaCapturaResumo: null,
     whatsappTargetJid: process.env.EVOLUTION_TARGET_JID?.trim() || null,
@@ -497,6 +518,24 @@ export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
         typeof data.gemini_instrucao_extra === 'string'
           ? data.gemini_instrucao_extra.trim()
           : '',
+      geminiModelo:
+        typeof data.gemini_modelo === 'string' && data.gemini_modelo.trim()
+          ? data.gemini_modelo.trim()
+          : 'gemini-3.5-flash-lite',
+      geminiApiKey:
+        typeof data.gemini_api_key === 'string' && data.gemini_api_key.trim()
+          ? data.gemini_api_key.trim()
+          : process.env.GEMINI_API_KEY?.trim() || null,
+      geminiKeyConfigurada: Boolean(
+        (typeof data.gemini_api_key === 'string' &&
+          data.gemini_api_key.trim()) ||
+          process.env.GEMINI_API_KEY?.trim(),
+      ),
+      geminiUltimoErro:
+        typeof data.gemini_ultimo_erro === 'string' &&
+        data.gemini_ultimo_erro.trim()
+          ? data.gemini_ultimo_erro.trim()
+          : null,
       proximoIndiceBusca:
         Number.isFinite(proximoIndice) && proximoIndice >= 0
           ? proximoIndice

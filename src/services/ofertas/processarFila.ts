@@ -1,6 +1,7 @@
 import {
   obterConfiguracoesAtivas,
   obterGruposParaHorarioEnvio,
+  registrarErroGemini,
   type GrupoBusca,
 } from '@/lib/configuracoes';
 import { supabaseAdmin } from '@/lib/supabase';
@@ -129,24 +130,37 @@ export async function processarFilaDisparos(
     let textoBase = item.mensagem_formatada;
 
     if (config.geminiCopyAtiva && item.historico_ofertas?.titulo) {
-      const chamada = await gerarChamadaGemini(
-        item.historico_ofertas.titulo,
-        config.geminiInstrucaoExtra,
-      );
+      const chamada = await gerarChamadaGemini(item.historico_ofertas.titulo, {
+        modelo: config.geminiModelo,
+        apiKey: config.geminiApiKey,
+        instrucaoExtra: config.geminiInstrucaoExtra,
+      });
+
       if (chamada.texto) {
-        const tituloOriginalFormatado = `*${item.historico_ofertas.titulo}*`;
-        if (textoBase.includes(tituloOriginalFormatado)) {
-          textoBase = textoBase.replace(
-            tituloOriginalFormatado,
-            `*${chamada.texto}*`,
-          );
+        if (config.geminiUltimoErro) {
+          void registrarErroGemini(null);
+        }
+
+        // Remove o selo genérico "🏷️ *OFERTA ENCONTRADA!* | *Loja*" e usa a chamada do Gemini direto com o nome da loja
+        const linhas = textoBase.split('\n');
+        const primeiraLinha = linhas[0] ?? '';
+        const lojaMatch = primeiraLinha.match(/\|\s*(\*[^*]+\*)/);
+        const lojaFormatada = lojaMatch ? ` | ${lojaMatch[1]}` : '';
+
+        if (primeiraLinha.includes('OFERTA ENCONTRADA')) {
+          const restante = textoBase.split('\n\n').slice(2).join('\n\n');
+          textoBase = `✨ *${chamada.texto}*${lojaFormatada}${restante ? `\n\n${restante}` : ''}`;
         } else {
-          const blocos = textoBase.split('\n\n');
-          if (blocos.length >= 2) {
-            blocos[1] = `*${chamada.texto}*`;
-            textoBase = blocos.join('\n\n');
+          const tituloOriginalFormatado = `*${item.historico_ofertas.titulo}*`;
+          if (textoBase.includes(tituloOriginalFormatado)) {
+            textoBase = textoBase.replace(
+              tituloOriginalFormatado,
+              `*${chamada.texto}*`,
+            );
           }
         }
+      } else if (chamada.erro) {
+        void registrarErroGemini(chamada.erro);
       }
     }
 

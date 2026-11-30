@@ -106,11 +106,15 @@ export async function GET(request: Request) {
     metricas.bancoConectado = false;
   }
 
-  const regras = await obterConfiguracoesAtivas();
+  const regrasCompletas = await obterConfiguracoesAtivas();
+  const { geminiApiKey: _omitKey, ...regrasSeguras } = regrasCompletas;
+  void _omitKey;
+
+  integracoes.gemini = regrasCompletas.geminiKeyConfigurada;
 
   return NextResponse.json({
     integracoes,
     metricas,
-    regras,
+    regras: regrasSeguras,
   });
 }
