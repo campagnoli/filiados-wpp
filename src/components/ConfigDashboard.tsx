@@ -8,13 +8,14 @@ import type { StatusDisparo } from '@/types/ofertas';
 type AbaId =
   | 'visao-geral'
   | 'fila'
-  | 'whatsapp'
+  | 'conexoes'
   | 'cadencia'
   | 'busca'
   | 'desconto'
-  | 'conexoes'
   | 'cron'
   | 'usuarios';
+
+type SubAbaConexoes = 'whatsapp' | 'variaveis';
 
 interface UsuarioAdmin {
   id: string;
@@ -93,11 +94,10 @@ interface ResultadoTeste {
 const ABAS: Array<{ id: AbaId; label: string }> = [
   { id: 'visao-geral', label: 'Visão Geral' },
   { id: 'fila', label: 'Fila de Disparos' },
-  { id: 'whatsapp', label: 'WhatsApp & QR' },
+  { id: 'conexoes', label: 'Conexões & WhatsApp' },
   { id: 'cadencia', label: 'Cadência' },
   { id: 'busca', label: 'Grupos de Busca' },
   { id: 'desconto', label: '% Desconto' },
-  { id: 'conexoes', label: 'Conexões' },
   { id: 'cron', label: 'Cron Job' },
   { id: 'usuarios', label: 'Usuários' },
 ];
@@ -117,7 +117,7 @@ function IconeAba({ id }: { id: AbaId }) {
           <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
         </svg>
       );
-    case 'whatsapp':
+    case 'conexoes':
       return (
         <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
           <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
@@ -141,12 +141,6 @@ function IconeAba({ id }: { id: AbaId }) {
       return (
         <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
           <path d="M19 5 5 19M9 6.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Zm11 11a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z" />
-        </svg>
-      );
-    case 'conexoes':
-      return (
-        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-          <path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" />
         </svg>
       );
     case 'cron':
@@ -273,6 +267,7 @@ export function ConfigDashboard() {
 
   // Dashboard
   const [abaAtiva, setAbaAtiva] = useState<AbaId>('visao-geral');
+  const [subAbaConexoes, setSubAbaConexoes] = useState<SubAbaConexoes>('whatsapp');
   const [statusData, setStatusData] = useState<StatusResponse | null>(null);
   const [carregandoStatus, setCarregandoStatus] = useState(false);
 
@@ -564,7 +559,7 @@ export function ConfigDashboard() {
       void carregarFila(filtroFila);
     } else if (novaAba === 'usuarios') {
       void carregarUsuarios();
-    } else if (novaAba === 'whatsapp') {
+    } else if (novaAba === 'conexoes') {
       void carregarWhatsApp();
     }
   }
@@ -1145,26 +1140,26 @@ export function ConfigDashboard() {
     <div className="min-h-screen bg-zinc-50 text-zinc-900">
       {/* Cabeçalho */}
       <header className="border-b border-zinc-200 bg-white">
-        <div className="mx-auto flex max-w-6xl flex-col gap-4 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <div className="flex items-center gap-3">
             <Image
               src="/icone.jpg"
               alt="Filiados WPP"
               width={36}
               height={36}
-              className="h-9 w-9 rounded-lg object-cover"
+              className="h-9 w-9 shrink-0 rounded-lg object-cover"
             />
-            <div>
-              <h1 className="text-lg font-semibold tracking-tight text-zinc-900">
+            <div className="min-w-0">
+              <h1 className="truncate text-base font-semibold tracking-tight text-zinc-900 sm:text-lg">
                 Filiados WPP — Configurações &amp; Fila
               </h1>
-              <p className="text-xs text-zinc-500">
+              <p className="truncate text-xs text-zinc-500">
                 Conectado como <strong className="text-zinc-700">{usuarioLogado.email}</strong> (Admin)
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2 self-end sm:self-auto">
             <button
               type="button"
               onClick={() => void carregarStatus()}
@@ -1184,10 +1179,10 @@ export function ConfigDashboard() {
         </div>
       </header>
 
-      {/* Navegação em Pílulas (2 linhas sem barra de rolagem) */}
-      <div className="mx-auto max-w-6xl px-6 pt-6">
+      {/* Navegação em Pílulas (responsiva: grade 2 colunas no mobile, pílulas no desktop) */}
+      <div className="mx-auto max-w-6xl px-4 pt-4 sm:px-6 sm:pt-6">
         <nav
-          className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-zinc-200 bg-white p-2 shadow-2xs"
+          className="grid grid-cols-2 gap-1.5 rounded-2xl border border-zinc-200 bg-white p-2 shadow-2xs sm:flex sm:flex-wrap sm:items-center"
           aria-label="Abas de configuração"
         >
           {ABAS.map((aba) => {
@@ -1197,17 +1192,17 @@ export function ConfigDashboard() {
                 key={aba.id}
                 type="button"
                 onClick={() => handleTrocarAba(aba.id)}
-                className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold uppercase tracking-wide transition ${
+                className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-[11px] font-semibold uppercase tracking-wide transition sm:justify-start sm:gap-2 sm:px-3.5 sm:text-xs ${
                   ativa
                     ? 'bg-[#162C4E] text-white shadow-xs'
                     : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
                 }`}
               >
                 <IconeAba id={aba.id} />
-                <span>{aba.label}</span>
+                <span className="truncate">{aba.label}</span>
                 {aba.id === 'fila' && statusData && (
                   <span
-                    className={`rounded-full px-1.5 py-0.5 text-[11px] font-semibold ${
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold sm:text-[11px] ${
                       ativa
                         ? 'bg-white/20 text-white'
                         : 'bg-zinc-100 text-zinc-700'
@@ -1222,7 +1217,7 @@ export function ConfigDashboard() {
         </nav>
       </div>
 
-      <main className="mx-auto max-w-6xl px-6 py-6">
+      <main className="mx-auto max-w-6xl px-4 py-5 sm:px-6 sm:py-6">
         {/* ABA 1: VISÃO GERAL & TESTES */}
         {abaAtiva === 'visao-geral' && (
           <div className="space-y-6">
@@ -1306,23 +1301,23 @@ export function ConfigDashboard() {
                 Valide cada etapa manualmente sem esperar o cron-job.org.
               </p>
 
-              <div className="mt-4 flex flex-wrap items-center gap-3">
+              <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
                 <button
                   type="button"
                   disabled={executandoAcao !== null}
                   onClick={() => void executarRota('/api/health')}
-                  className="rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50 disabled:opacity-50"
+                  className="w-full rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50 disabled:opacity-50 sm:w-auto"
                 >
                   {executandoAcao === '/api/health' ? 'Testando...' : 'Testar Saúde'}
                 </button>
 
-                <div className="flex items-center overflow-hidden rounded-lg border border-zinc-200">
+                <div className="flex w-full items-center overflow-hidden rounded-lg border border-zinc-200 sm:w-auto">
                   <input
                     type="text"
                     value={termoTeste}
                     onChange={(e) => setTermoTeste(e.target.value)}
                     placeholder="termo (ex: fone)"
-                    className="w-40 bg-white px-3 py-2 text-sm text-zinc-900 focus:outline-none"
+                    className="min-w-0 flex-1 bg-white px-3 py-2 text-sm text-zinc-900 focus:outline-none sm:w-40 sm:flex-none"
                   />
                   <button
                     type="button"
@@ -1332,11 +1327,11 @@ export function ConfigDashboard() {
                         `/api/test-captura?termo=${encodeURIComponent(termoTeste.trim() || 'fone')}`,
                       )
                     }
-                    className="border-l border-zinc-200 bg-zinc-50 px-3.5 py-2 text-sm font-medium text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-50"
+                    className="shrink-0 border-l border-zinc-200 bg-zinc-50 px-3.5 py-2 text-sm font-medium text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-50"
                   >
                     {executandoAcao?.startsWith('/api/test-captura')
                       ? 'Buscando...'
-                      : 'Testar Captura (Dry-Run)'}
+                      : 'Dry-Run'}
                   </button>
                 </div>
 
@@ -1344,7 +1339,7 @@ export function ConfigDashboard() {
                   type="button"
                   disabled={executandoAcao !== null}
                   onClick={() => void executarRota('/api/cron/capturar')}
-                  className="rounded-lg bg-zinc-900 px-3.5 py-2 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:opacity-50"
+                  className="w-full rounded-lg bg-zinc-900 px-3.5 py-2 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:opacity-50 sm:w-auto"
                 >
                   {executandoAcao === '/api/cron/capturar'
                     ? 'Capturando...'
@@ -1355,7 +1350,7 @@ export function ConfigDashboard() {
                   type="button"
                   disabled={executandoAcao !== null}
                   onClick={() => void executarRota('/api/cron/disparar?manual=1')}
-                  className="rounded-lg bg-emerald-600 px-3.5 py-2 text-sm font-medium text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                  className="w-full rounded-lg bg-emerald-600 px-3.5 py-2 text-sm font-medium text-white transition hover:bg-emerald-700 disabled:opacity-50 sm:w-auto"
                 >
                   {executandoAcao?.startsWith('/api/cron/disparar')
                     ? 'Disparando...'
@@ -1522,9 +1517,36 @@ export function ConfigDashboard() {
           </div>
         )}
 
-        {/* ABA: WHATSAPP & QR CODE */}
-        {abaAtiva === 'whatsapp' && (
+        {/* ABA: CONEXÕES & WHATSAPP (COM SUB-ABAS) */}
+        {abaAtiva === 'conexoes' && (
           <div className="space-y-6">
+            <div className="flex flex-wrap gap-2 rounded-xl border border-zinc-200 bg-white p-1.5 w-full sm:w-fit">
+              <button
+                type="button"
+                onClick={() => setSubAbaConexoes('whatsapp')}
+                className={`flex-1 sm:flex-none rounded-lg px-4 py-2 text-xs font-semibold transition ${
+                  subAbaConexoes === 'whatsapp'
+                    ? 'bg-[#162C4E] text-white'
+                    : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
+                }`}
+              >
+                WhatsApp &amp; QR Code
+              </button>
+              <button
+                type="button"
+                onClick={() => setSubAbaConexoes('variaveis')}
+                className={`flex-1 sm:flex-none rounded-lg px-4 py-2 text-xs font-semibold transition ${
+                  subAbaConexoes === 'variaveis'
+                    ? 'bg-[#162C4E] text-white'
+                    : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
+                }`}
+              >
+                Variáveis &amp; Integrações
+              </button>
+            </div>
+
+            {subAbaConexoes === 'whatsapp' && (
+              <div className="space-y-6">
             <div className="rounded-xl border border-zinc-200 bg-white p-6">
               <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
                 <div>
@@ -1683,6 +1705,53 @@ export function ConfigDashboard() {
                 </div>
               )}
             </div>
+              </div>
+            )}
+
+            {subAbaConexoes === 'variaveis' && (
+              <div className="space-y-4">
+                <div className="rounded-xl border border-zinc-200 bg-white p-5">
+                  <h2 className="text-base font-semibold text-zinc-900">
+                    Conexões e Variáveis de Ambiente
+                  </h2>
+                  <p className="mt-1 text-sm text-zinc-500">
+                    Por segurança, chaves e tokens são configurados na Vercel (Settings → Environment Variables). Após alterar qualquer variável na Vercel, faça um Redeploy.
+                  </p>
+                </div>
+
+                <div className="grid gap-4 md:grid-cols-2">
+                  {INTEGRACOES_GUIA.map((item) => (
+                    <div
+                      key={item.chave}
+                      className="flex flex-col justify-between rounded-xl border border-zinc-200 bg-white p-5"
+                    >
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <h3 className="text-sm font-semibold text-zinc-900">{item.nome}</h3>
+                          <BadgeStatus ativo={Boolean(statusData?.integracoes[item.chave])} />
+                        </div>
+                        <p className="mt-1.5 text-sm text-zinc-600">{item.descricao}</p>
+
+                        <div className="mt-3 flex flex-wrap gap-1.5">
+                          {item.variaveis.map((v) => (
+                            <code
+                              key={v}
+                              className="rounded bg-zinc-100 px-2 py-0.5 font-mono text-xs text-zinc-700"
+                            >
+                              {v}
+                            </code>
+                          ))}
+                        </div>
+                      </div>
+
+                      <p className="mt-4 border-t border-zinc-100 pt-3 text-xs text-zinc-500">
+                        {item.dica}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -2048,52 +2117,6 @@ export function ConfigDashboard() {
           </div>
         )}
 
-        {/* ABA 6: CONEXÕES */}
-        {abaAtiva === 'conexoes' && (
-          <div className="space-y-4">
-            <div className="rounded-xl border border-zinc-200 bg-white p-5">
-              <h2 className="text-base font-semibold text-zinc-900">
-                Conexões e Variáveis de Ambiente
-              </h2>
-              <p className="mt-1 text-sm text-zinc-500">
-                Por segurança, chaves e tokens são configurados na Vercel (Settings → Environment Variables). Após alterar qualquer variável na Vercel, faça um Redeploy.
-              </p>
-            </div>
-
-            <div className="grid gap-4 md:grid-cols-2">
-              {INTEGRACOES_GUIA.map((item) => (
-                <div
-                  key={item.chave}
-                  className="flex flex-col justify-between rounded-xl border border-zinc-200 bg-white p-5"
-                >
-                  <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <h3 className="text-sm font-semibold text-zinc-900">{item.nome}</h3>
-                      <BadgeStatus ativo={Boolean(statusData?.integracoes[item.chave])} />
-                    </div>
-                    <p className="mt-1.5 text-sm text-zinc-600">{item.descricao}</p>
-
-                    <div className="mt-3 flex flex-wrap gap-1.5">
-                      {item.variaveis.map((v) => (
-                        <code
-                          key={v}
-                          className="rounded bg-zinc-100 px-2 py-0.5 font-mono text-xs text-zinc-700"
-                        >
-                          {v}
-                        </code>
-                      ))}
-                    </div>
-                  </div>
-
-                  <p className="mt-4 border-t border-zinc-100 pt-3 text-xs text-zinc-500">
-                    {item.dica}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
         {/* ABA 7: AGENDAMENTO (CRON) */}
         {abaAtiva === 'cron' && (
           <div className="rounded-xl border border-zinc-200 bg-white p-6 space-y-4">
@@ -2165,9 +2188,9 @@ export function ConfigDashboard() {
 
               <form
                 onSubmit={handleCriarUsuario}
-                className="mt-4 flex flex-wrap items-end gap-3"
+                className="mt-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end"
               >
-                <div>
+                <div className="w-full sm:w-64">
                   <label className="block text-xs font-medium text-zinc-700">
                     E-mail
                   </label>
@@ -2177,11 +2200,11 @@ export function ConfigDashboard() {
                     value={novoUsuarioEmail}
                     onChange={(e) => setNovoUsuarioEmail(e.target.value)}
                     placeholder="novo@admin.com"
-                    className="mt-1 w-64 rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                    className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
                   />
                 </div>
 
-                <div>
+                <div className="w-full sm:w-52">
                   <label className="block text-xs font-medium text-zinc-700">
                     Senha (mín. 6 caracteres)
                   </label>
@@ -2192,14 +2215,14 @@ export function ConfigDashboard() {
                     value={novoUsuarioSenha}
                     onChange={(e) => setNovoUsuarioSenha(e.target.value)}
                     placeholder="••••••••"
-                    className="mt-1 w-52 rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                    className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
                   />
                 </div>
 
                 <button
                   type="submit"
                   disabled={criandoUsuario}
-                  className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
+                  className="w-full rounded-lg bg-[#162C4E] px-4 py-2 text-sm font-medium text-white hover:bg-[#1e3a66] disabled:opacity-50 sm:w-auto"
                 >
                   {criandoUsuario ? 'Criando...' : 'Criar Usuário'}
                 </button>
