@@ -332,6 +332,7 @@ export function ConfigDashboard() {
     },
   ]);
   const [novoGrupoNome, setNovoGrupoNome] = useState('');
+  const [editandoGrupoId, setEditandoGrupoId] = useState<string | null>(null);
   const [novosTermosPorGrupo, setNovosTermosPorGrupo] = useState<Record<string, string>>({});
   const [regrasHorarioEditaveis, setRegrasHorarioEditaveis] = useState<RegraHorario[]>([
     {
@@ -945,13 +946,23 @@ export function ConfigDashboard() {
   }
 
   function adicionarTermoAoGrupo(grupoId: string) {
-    const limpo = (novosTermosPorGrupo[grupoId] ?? '').trim().toLowerCase();
-    if (!limpo) return;
+    const entrada = novosTermosPorGrupo[grupoId] ?? '';
+    const novosItens = Array.from(
+      new Set(
+        entrada
+          .split(/[,;\n]+/)
+          .map((t) => t.trim().toLowerCase())
+          .filter(Boolean),
+      ),
+    );
+    if (novosItens.length === 0) return;
 
     setGruposEditaveis((prev) =>
       prev.map((g) => {
-        if (g.id !== grupoId || g.termos.includes(limpo)) return g;
-        return { ...g, termos: [...g.termos, limpo] };
+        if (g.id !== grupoId) return g;
+        const apenasNovos = novosItens.filter((item) => !g.termos.includes(item));
+        if (apenasNovos.length === 0) return g;
+        return { ...g, termos: [...g.termos, ...apenasNovos] };
       }),
     );
     setNovosTermosPorGrupo((prev) => ({ ...prev, [grupoId]: '' }));
@@ -2625,22 +2636,54 @@ export function ConfigDashboard() {
                   <div>
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
-                        <input
-                          type="text"
-                          value={grupo.nome}
-                          onChange={(e) =>
-                            setGruposEditaveis((prev) =>
-                              prev.map((g) =>
-                                g.id === grupo.id
-                                  ? { ...g, nome: e.target.value }
-                                  : g,
-                              ),
-                            )
-                          }
-                          aria-label={`Nome do grupo ${grupo.nome}`}
-                          className="w-full rounded-md border border-transparent bg-transparent px-1 py-0.5 text-sm font-semibold text-zinc-900 hover:border-zinc-200 focus:border-zinc-400 focus:bg-white focus:outline-none"
-                        />
-                        <p className="px-1 text-xs text-zinc-500">
+                        {editandoGrupoId === grupo.id ? (
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              autoFocus
+                              value={grupo.nome}
+                              onChange={(e) =>
+                                setGruposEditaveis((prev) =>
+                                  prev.map((g) =>
+                                    g.id === grupo.id
+                                      ? { ...g, nome: e.target.value }
+                                      : g,
+                                  ),
+                                )
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  setEditandoGrupoId(null);
+                                }
+                              }}
+                              aria-label={`Editar nome do grupo ${grupo.nome}`}
+                              className="w-full rounded-md border border-zinc-300 bg-white px-2 py-1 text-sm font-semibold text-zinc-900 focus:border-[#162C4E] focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setEditandoGrupoId(null)}
+                              className="shrink-0 rounded-md bg-[#162C4E] px-2 py-1 text-[11px] font-medium text-white hover:bg-[#1e3a66]"
+                            >
+                              OK
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-1.5">
+                            <h3 className="truncate text-sm font-semibold text-zinc-900">
+                              {grupo.nome}
+                            </h3>
+                            <button
+                              type="button"
+                              onClick={() => setEditandoGrupoId(grupo.id)}
+                              className="rounded px-1.5 py-0.5 text-[11px] font-medium text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800"
+                              title="Editar título do grupo"
+                            >
+                              Editar
+                            </button>
+                          </div>
+                        )}
+                        <p className="text-xs text-zinc-500">
                           {grupo.termos.length}{' '}
                           {grupo.termos.length === 1 ? 'item' : 'itens'}
                         </p>
@@ -2710,7 +2753,7 @@ export function ConfigDashboard() {
                           adicionarTermoAoGrupo(grupo.id);
                         }
                       }}
-                      placeholder={`Adicionar item em "${grupo.nome}"...`}
+                      placeholder={`Adicionar itens em "${grupo.nome}" (separe por vírgula)...`}
                       className="min-w-0 flex-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <button
