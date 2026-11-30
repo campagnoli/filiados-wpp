@@ -39,6 +39,7 @@ interface WhatsAppStatusResponse {
   pairingCode?: string | null;
   targetJidAtual?: string;
   grupos?: Array<{ id: string; subject: string }>;
+  gruposErro?: string | null;
   error?: string;
 }
 
@@ -352,6 +353,7 @@ export function ConfigDashboard() {
   // WhatsApp & QR Code
   const [whatsStatus, setWhatsStatus] = useState<WhatsAppStatusResponse | null>(null);
   const [carregandoWhats, setCarregandoWhats] = useState(false);
+  const [filtroGrupoWhats, setFiltroGrupoWhats] = useState('');
   const [targetJidInput, setTargetJidInput] = useState('');
   const [salvandoJid, setSalvandoJid] = useState(false);
   const [feedbackWhats, setFeedbackWhats] = useState<{
@@ -1721,33 +1723,107 @@ export function ConfigDashboard() {
               )}
             </div>
 
-            <div className="rounded-xl border border-zinc-200 bg-white p-6 space-y-4">
-              <div>
-                <h3 className="text-base font-semibold text-zinc-900">
-                  Grupo de Destino (JID)
-                </h3>
-                <p className="mt-1 text-sm text-zinc-500">
-                  Escolha um grupo conectado abaixo ou informe o JID manualmente para alterar onde as ofertas são enviadas.
-                </p>
+            <div className="rounded-xl border border-zinc-200 bg-white p-6 space-y-5">
+              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                <div>
+                  <h3 className="text-base font-semibold text-zinc-900">
+                    Grupo de Destino (JID)
+                  </h3>
+                  <p className="mt-1 text-sm text-zinc-500">
+                    Escolha um grupo da lista abaixo para pegar o JID automaticamente ou informe o JID manualmente.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={carregandoWhats}
+                  onClick={() => void carregarWhatsApp()}
+                  className="w-full shrink-0 rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 sm:w-auto"
+                >
+                  {carregandoWhats ? 'Buscando grupos...' : 'Listar Meus Grupos'}
+                </button>
               </div>
 
-              {whatsStatus?.grupos && whatsStatus.grupos.length > 0 && (
-                <div>
-                  <label className="block text-xs font-medium text-zinc-700">
-                    Selecionar grupo da instância conectada
-                  </label>
-                  <select
-                    value={targetJidInput}
-                    onChange={(e) => setTargetJidInput(e.target.value)}
-                    className="mt-1.5 w-full max-w-md rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                  >
-                    <option value="">-- Selecione um grupo --</option>
-                    {whatsStatus.grupos.map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {g.subject} ({g.id})
-                      </option>
-                    ))}
-                  </select>
+              {whatsStatus?.gruposErro && (
+                <div className="rounded-lg bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-800">
+                  {whatsStatus.gruposErro}
+                </div>
+              )}
+
+              {whatsStatus?.conectado && (
+                <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50 p-4">
+                  <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
+                    <span className="text-xs font-semibold uppercase tracking-wide text-zinc-600">
+                      Meus Grupos ({whatsStatus.grupos?.length ?? 0})
+                    </span>
+                    <input
+                      type="text"
+                      value={filtroGrupoWhats}
+                      onChange={(e) => setFiltroGrupoWhats(e.target.value)}
+                      placeholder="Filtrar grupo por nome..."
+                      className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none sm:w-64"
+                    />
+                  </div>
+
+                  {!whatsStatus.grupos || whatsStatus.grupos.length === 0 ? (
+                    <p className="text-xs text-zinc-500">
+                      Nenhum grupo retornado ainda. Clique em &ldquo;Listar Meus Grupos&rdquo; para buscar na Evolution API.
+                    </p>
+                  ) : (
+                    <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+                      {whatsStatus.grupos
+                        .filter((g) => {
+                          const q = filtroGrupoWhats.trim().toLowerCase();
+                          if (!q) return true;
+                          return (
+                            g.subject.toLowerCase().includes(q) ||
+                            g.id.toLowerCase().includes(q)
+                          );
+                        })
+                        .map((g) => {
+                          const selecionado = targetJidInput.trim() === g.id;
+                          return (
+                            <div
+                              key={g.id}
+                              className={`flex flex-col justify-between gap-2 rounded-lg border p-3 sm:flex-row sm:items-center ${
+                                selecionado
+                                  ? 'border-[#162C4E] bg-white ring-1 ring-[#162C4E]'
+                                  : 'border-zinc-200 bg-white'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-medium text-zinc-900">
+                                  {g.subject}
+                                </p>
+                                <p className="truncate font-mono text-xs text-zinc-500">
+                                  {g.id}
+                                </p>
+                              </div>
+
+                              <div className="flex shrink-0 items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => void copiarTexto(`jid-${g.id}`, g.id)}
+                                  className="rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-100"
+                                >
+                                  {copiado === `jid-${g.id}` ? 'Copiado!' : 'Copiar JID'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setTargetJidInput(g.id)}
+                                  className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                                    selecionado
+                                      ? 'bg-[#162C4E] text-white'
+                                      : 'bg-zinc-900 text-white hover:bg-zinc-800'
+                                  }`}
+                                >
+                                  {selecionado ? 'Selecionado' : 'Usar este'}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1769,7 +1845,7 @@ export function ConfigDashboard() {
                 <button
                   type="submit"
                   disabled={salvandoJid || !targetJidInput.trim()}
-                  className="rounded-lg bg-[#162C4E] px-4 py-2 text-sm font-medium text-white hover:bg-[#1e3a66] disabled:opacity-50"
+                  className="w-full rounded-lg bg-[#162C4E] px-4 py-2 text-sm font-medium text-white hover:bg-[#1e3a66] disabled:opacity-50 sm:w-auto"
                 >
                   {salvandoJid ? 'Salvando...' : 'Salvar Grupo (JID)'}
                 </button>

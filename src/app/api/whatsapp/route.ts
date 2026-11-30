@@ -37,6 +37,7 @@ export async function GET(request: Request) {
   let qrCodeBase64: string | null = null;
   let pairingCode: string | null = null;
   let grupos: EvolutionGroup[] = [];
+  let gruposErro: string | null = null;
 
   try {
     const stateRes = await fetch(
@@ -84,22 +85,40 @@ export async function GET(request: Request) {
     try {
       const groupsRes = await fetch(
         `${evo.baseUrl}/group/fetchAllGroups/${instanceEncoded}?getParticipants=false`,
-        { headers, signal: AbortSignal.timeout(10000) },
+        { headers, signal: AbortSignal.timeout(15000) },
       );
       if (groupsRes.ok) {
-        const groupsJson = (await groupsRes.json()) as Array<{
-          id?: string;
-          subject?: string;
-        }>;
-        if (Array.isArray(groupsJson)) {
-          grupos = groupsJson
-            .filter((g) => g.id && g.subject)
-            .map((g) => ({ id: g.id as string, subject: g.subject as string }))
-            .sort((a, b) => a.subject.localeCompare(b.subject));
-        }
+        const rawJson = (await groupsRes.json()) as unknown;
+        const lista = Array.isArray(rawJson)
+          ? rawJson
+          : rawJson && typeof rawJson === 'object'
+            ? ((rawJson as { groups?: unknown[]; data?: unknown[] }).groups ??
+              (rawJson as { data?: unknown[] }).data ??
+              [])
+            : [];
+
+        grupos = lista
+          .map((item) => {
+            const g = item as {
+              id?: string;
+              jid?: string;
+              subject?: string;
+              name?: string;
+            };
+            const id = (g.id ?? g.jid ?? '').trim();
+            const subject = (g.subject ?? g.name ?? '').trim();
+            return id && subject ? { id, subject } : null;
+          })
+          .filter((g): g is EvolutionGroup => g !== null)
+          .sort((a, b) => a.subject.localeCompare(b.subject));
+      } else {
+        gruposErro = `Evolution API retornou HTTP ${groupsRes.status} ao listar grupos.`;
       }
-    } catch {
-      // Lista de grupos opcional
+    } catch (err) {
+      gruposErro =
+        err instanceof Error
+          ? `Erro ao buscar grupos: ${err.message}`
+          : 'Erro ao buscar grupos na Evolution API.';
     }
   }
 
@@ -111,6 +130,7 @@ export async function GET(request: Request) {
     pairingCode,
     targetJidAtual,
     grupos,
+    gruposErro,
   });
 }
 
