@@ -3,22 +3,22 @@ export interface ResultadoEnvioWhatsApp {
   erro?: string;
 }
 
-interface EvolutionConfig {
+export interface EvolutionConfig {
   baseUrl: string;
   apiKey: string;
   instance: string;
   targetJid: string;
 }
 
-function getEvolutionConfig(): EvolutionConfig | null {
+export function getEvolutionConfig(): EvolutionConfig | null {
   const baseUrl = process.env.EVOLUTION_API_URL?.trim().replace(/\/+$/, '');
   const apiKey = process.env.EVOLUTION_API_KEY?.trim();
   const instance = (
     process.env.EVOLUTION_INSTANCE || process.env.EVOLUTION_INSTANCE_NAME
   )?.trim();
-  const targetJid = process.env.EVOLUTION_TARGET_JID?.trim();
+  const targetJid = process.env.EVOLUTION_TARGET_JID?.trim() || '';
 
-  if (!baseUrl || !apiKey || !instance || !targetJid) {
+  if (!baseUrl || !apiKey || !instance) {
     return null;
   }
 
@@ -65,9 +65,12 @@ async function postEvolution(
 export async function enviarMensagemWhatsApp(
   mensagem: string,
   imagemUrl?: string | null,
+  targetJidOverride?: string | null,
 ): Promise<ResultadoEnvioWhatsApp> {
   const config = getEvolutionConfig();
-  if (!config) {
+  const targetJid = targetJidOverride?.trim() || config?.targetJid;
+
+  if (!config || !targetJid) {
     return {
       ok: false,
       erro: 'Variáveis da Evolution API (URL, KEY, INSTANCE ou TARGET_JID) não configuradas.',
@@ -76,7 +79,7 @@ export async function enviarMensagemWhatsApp(
 
   if (imagemUrl?.trim()) {
     const mediaResult = await postEvolution(config, 'sendMedia', {
-      number: config.targetJid,
+      number: targetJid,
       mediatype: 'image',
       media: imagemUrl.trim(),
       caption: mensagem,
@@ -92,7 +95,7 @@ export async function enviarMensagemWhatsApp(
   }
 
   return postEvolution(config, 'sendText', {
-    number: config.targetJid,
+    number: targetJid,
     text: mensagem,
   });
 }

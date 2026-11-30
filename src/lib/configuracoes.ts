@@ -58,6 +58,7 @@ export interface ConfiguracoesAtivas {
   intervaloDisparoMinutos: number;
   proximoIndiceBusca: number;
   ultimaCapturaResumo: UltimaCapturaResumo | null;
+  whatsappTargetJid: string | null;
   origem: 'supabase' | 'padrao';
 }
 
@@ -167,6 +168,7 @@ export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
     intervaloDisparoMinutos: 1,
     proximoIndiceBusca: 0,
     ultimaCapturaResumo: null,
+    whatsappTargetJid: process.env.EVOLUTION_TARGET_JID?.trim() || null,
     origem: 'padrao',
   };
 
@@ -227,6 +229,11 @@ export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
       proximoIndiceBusca:
         Number.isFinite(proximoIndice) && proximoIndice >= 0 ? proximoIndice : 0,
       ultimaCapturaResumo,
+      whatsappTargetJid:
+        typeof data.whatsapp_target_jid === 'string' &&
+        data.whatsapp_target_jid.trim()
+          ? data.whatsapp_target_jid.trim()
+          : process.env.EVOLUTION_TARGET_JID?.trim() || null,
       origem: 'supabase',
     };
   } catch {

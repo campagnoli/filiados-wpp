@@ -1,5 +1,6 @@
 'use client';
 
+import Image from 'next/image';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import type { GrupoBusca, UltimaCapturaResumo } from '@/lib/configuracoes';
 import type { StatusDisparo } from '@/types/ofertas';
@@ -7,6 +8,7 @@ import type { StatusDisparo } from '@/types/ofertas';
 type AbaId =
   | 'visao-geral'
   | 'fila'
+  | 'whatsapp'
   | 'cadencia'
   | 'busca'
   | 'desconto'
@@ -17,9 +19,21 @@ type AbaId =
 interface UsuarioAdmin {
   id: string;
   email: string;
+  mustChangePassword?: boolean;
   role?: string;
   criadoEm?: string;
   ultimoLoginEm?: string | null;
+}
+
+interface WhatsAppStatusResponse {
+  instancia?: string;
+  conectado?: boolean;
+  state?: string;
+  qrCodeBase64?: string | null;
+  pairingCode?: string | null;
+  targetJidAtual?: string;
+  grupos?: Array<{ id: string; subject: string }>;
+  error?: string;
 }
 
 interface StatusResponse {
@@ -77,15 +91,81 @@ interface ResultadoTeste {
 }
 
 const ABAS: Array<{ id: AbaId; label: string }> = [
-  { id: 'visao-geral', label: 'Visão Geral & Testes' },
+  { id: 'visao-geral', label: 'Visão Geral' },
   { id: 'fila', label: 'Fila de Disparos' },
-  { id: 'cadencia', label: 'Cadência de Envios' },
-  { id: 'busca', label: 'Busca' },
-  { id: 'desconto', label: '% de Desconto' },
+  { id: 'whatsapp', label: 'WhatsApp & QR' },
+  { id: 'cadencia', label: 'Cadência' },
+  { id: 'busca', label: 'Grupos de Busca' },
+  { id: 'desconto', label: '% Desconto' },
   { id: 'conexoes', label: 'Conexões' },
-  { id: 'cron', label: 'Agendamento (Cron)' },
+  { id: 'cron', label: 'Cron Job' },
   { id: 'usuarios', label: 'Usuários' },
 ];
+
+function IconeAba({ id }: { id: AbaId }) {
+  const cls = 'h-4 w-4 shrink-0';
+  switch (id) {
+    case 'visao-geral':
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z" />
+        </svg>
+      );
+    case 'fila':
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
+        </svg>
+      );
+    case 'whatsapp':
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+        </svg>
+      );
+    case 'cadencia':
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <circle cx="12" cy="12" r="10" />
+          <path d="M12 6v6l4 2" />
+        </svg>
+      );
+    case 'busca':
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <circle cx="11" cy="11" r="8" />
+          <path d="m21 21-4.3-4.3" />
+        </svg>
+      );
+    case 'desconto':
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <path d="M19 5 5 19M9 6.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Zm11 11a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z" />
+        </svg>
+      );
+    case 'conexoes':
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" />
+        </svg>
+      );
+    case 'cron':
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <rect x="3" y="4" width="18" height="18" rx="2" />
+          <path d="M16 2v4M8 2v4M3 10h18" />
+        </svg>
+      );
+    case 'usuarios':
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+          <circle cx="9" cy="7" r="4" />
+          <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
+        </svg>
+      );
+  }
+}
 
 const INTEGRACOES_GUIA = [
   {
@@ -235,6 +315,22 @@ export function ConfigDashboard() {
     texto: string;
   } | null>(null);
 
+  // Usuários & Primeiro Acesso
+  const [novaSenhaPrimeiroAcesso, setNovaSenhaPrimeiroAcesso] = useState('');
+  const [confirmarSenhaPrimeiroAcesso, setConfirmarSenhaPrimeiroAcesso] = useState('');
+  const [trocandoSenha, setTrocandoSenha] = useState(false);
+  const [erroTrocaSenha, setErroTrocaSenha] = useState<string | null>(null);
+
+  // WhatsApp & QR Code
+  const [whatsStatus, setWhatsStatus] = useState<WhatsAppStatusResponse | null>(null);
+  const [carregandoWhats, setCarregandoWhats] = useState(false);
+  const [targetJidInput, setTargetJidInput] = useState('');
+  const [salvandoJid, setSalvandoJid] = useState(false);
+  const [feedbackWhats, setFeedbackWhats] = useState<{
+    tipo: 'ok' | 'erro';
+    texto: string;
+  } | null>(null);
+
   // Usuários
   const [usuarios, setUsuarios] = useState<UsuarioAdmin[]>([]);
   const [carregandoUsuarios, setCarregandoUsuarios] = useState(false);
@@ -312,6 +408,29 @@ export function ConfigDashboard() {
       }
     } finally {
       setCarregandoUsuarios(false);
+    }
+  }, []);
+
+  const carregarWhatsApp = useCallback(async () => {
+    setCarregandoWhats(true);
+    setFeedbackWhats(null);
+    try {
+      const res = await fetch('/api/whatsapp', { credentials: 'same-origin' });
+      const json = (await res.json()) as WhatsAppStatusResponse;
+      setWhatsStatus(json);
+      if (json.targetJidAtual !== undefined) {
+        setTargetJidInput(json.targetJidAtual);
+      }
+      if (!res.ok && json.error) {
+        setFeedbackWhats({ tipo: 'erro', texto: json.error });
+      }
+    } catch {
+      setFeedbackWhats({
+        tipo: 'erro',
+        texto: 'Falha de rede ao consultar WhatsApp.',
+      });
+    } finally {
+      setCarregandoWhats(false);
     }
   }, []);
 
@@ -445,6 +564,100 @@ export function ConfigDashboard() {
       void carregarFila(filtroFila);
     } else if (novaAba === 'usuarios') {
       void carregarUsuarios();
+    } else if (novaAba === 'whatsapp') {
+      void carregarWhatsApp();
+    }
+  }
+
+  async function handleTrocarSenhaPrimeiroAcesso(e: React.FormEvent) {
+    e.preventDefault();
+    setErroTrocaSenha(null);
+
+    if (novaSenhaPrimeiroAcesso.length < 6) {
+      setErroTrocaSenha('A nova senha deve ter no mínimo 6 caracteres.');
+      return;
+    }
+    if (novaSenhaPrimeiroAcesso !== confirmarSenhaPrimeiroAcesso) {
+      setErroTrocaSenha('As senhas não coincidem.');
+      return;
+    }
+
+    setTrocandoSenha(true);
+    try {
+      const res = await fetch('/api/auth/change-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ password: novaSenhaPrimeiroAcesso }),
+      });
+
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setErroTrocaSenha(json.error ?? 'Erro ao atualizar senha.');
+        return;
+      }
+
+      setUsuarioLogado((prev) =>
+        prev ? { ...prev, mustChangePassword: false } : null,
+      );
+      setNovaSenhaPrimeiroAcesso('');
+      setConfirmarSenhaPrimeiroAcesso('');
+      await carregarStatus();
+    } catch {
+      setErroTrocaSenha('Falha de rede ao atualizar senha.');
+    } finally {
+      setTrocandoSenha(false);
+    }
+  }
+
+  async function salvarTargetJid(e: React.FormEvent) {
+    e.preventDefault();
+    setSalvandoJid(true);
+    setFeedbackWhats(null);
+
+    try {
+      const res = await fetch('/api/whatsapp', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ targetJid: targetJidInput }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        targetJid?: string;
+      };
+      if (!res.ok) {
+        setFeedbackWhats({
+          tipo: 'erro',
+          texto: json.error ?? 'Erro ao salvar JID.',
+        });
+        return;
+      }
+      setFeedbackWhats({
+        tipo: 'ok',
+        texto: `Grupo atualizado para ${json.targetJid}!`,
+      });
+      await carregarWhatsApp();
+    } catch {
+      setFeedbackWhats({ tipo: 'erro', texto: 'Falha de rede ao salvar JID.' });
+    } finally {
+      setSalvandoJid(false);
+    }
+  }
+
+  async function acaoWhatsApp(action: 'logout' | 'restart') {
+    setCarregandoWhats(true);
+    setFeedbackWhats(null);
+    try {
+      await fetch('/api/whatsapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ action }),
+      });
+      await carregarWhatsApp();
+    } finally {
+      setCarregandoWhats(false);
     }
   }
 
@@ -716,9 +929,13 @@ export function ConfigDashboard() {
       <div className="flex min-h-screen items-center justify-center bg-zinc-50 px-6">
         <div className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-8 shadow-sm">
           <div className="flex items-center gap-2.5">
-            <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-900 text-xs font-bold text-white">
-              FW
-            </span>
+            <Image
+              src="/icone.jpg"
+              alt="Filiados WPP"
+              width={36}
+              height={36}
+              className="h-9 w-9 rounded-lg object-cover"
+            />
             <div>
               <h1 className="text-lg font-semibold text-zinc-900">Filiados WPP</h1>
               <p className="text-xs text-zinc-500">
@@ -844,23 +1061,107 @@ export function ConfigDashboard() {
     );
   }
 
+  if (usuarioLogado.mustChangePassword) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-zinc-50 px-6">
+        <div className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-8 shadow-sm">
+          <div className="flex items-center gap-3">
+            <Image
+              src="/icone.jpg"
+              alt="Filiados WPP"
+              width={36}
+              height={36}
+              className="h-9 w-9 rounded-lg object-cover"
+            />
+            <div>
+              <h1 className="text-lg font-semibold text-zinc-900">
+                Primeiro Acesso
+              </h1>
+              <p className="text-xs text-zinc-500">
+                Defina sua senha definitiva para continuar ({usuarioLogado.email})
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleTrocarSenhaPrimeiroAcesso} className="mt-6 space-y-4">
+            <div>
+              <label className="block text-sm font-medium text-zinc-800">
+                Nova senha
+              </label>
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={novaSenhaPrimeiroAcesso}
+                onChange={(e) => setNovaSenhaPrimeiroAcesso(e.target.value)}
+                placeholder="Mínimo 6 caracteres"
+                className="mt-1.5 w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-zinc-800">
+                Confirmar nova senha
+              </label>
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={confirmarSenhaPrimeiroAcesso}
+                onChange={(e) => setConfirmarSenhaPrimeiroAcesso(e.target.value)}
+                placeholder="Repita a nova senha"
+                className="mt-1.5 w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+              />
+            </div>
+
+            {erroTrocaSenha && (
+              <div className="rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                {erroTrocaSenha}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={trocandoSenha}
+              className="w-full rounded-lg bg-[#162C4E] py-2.5 text-sm font-medium text-white hover:bg-[#1e3a66] disabled:opacity-50"
+            >
+              {trocandoSenha ? 'Salvando...' : 'Salvar Nova Senha e Entrar'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="w-full text-center text-xs font-medium text-zinc-500 hover:text-zinc-800"
+            >
+              Sair da conta
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-zinc-50 text-zinc-900">
       {/* Cabeçalho */}
       <header className="border-b border-zinc-200 bg-white">
-        <div className="mx-auto flex max-w-5xl flex-col gap-4 px-6 py-5 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <div className="flex items-center gap-2.5">
-              <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-900 text-xs font-bold text-white">
-                FW
-              </span>
+        <div className="mx-auto flex max-w-6xl flex-col gap-4 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-3">
+            <Image
+              src="/icone.jpg"
+              alt="Filiados WPP"
+              width={36}
+              height={36}
+              className="h-9 w-9 rounded-lg object-cover"
+            />
+            <div>
               <h1 className="text-lg font-semibold tracking-tight text-zinc-900">
                 Filiados WPP — Configurações &amp; Fila
               </h1>
+              <p className="text-xs text-zinc-500">
+                Conectado como <strong className="text-zinc-700">{usuarioLogado.email}</strong> (Admin)
+              </p>
             </div>
-            <p className="mt-1 text-xs text-zinc-500">
-              Conectado como <strong className="text-zinc-700">{usuarioLogado.email}</strong> (Admin)
-            </p>
           </div>
 
           <div className="flex items-center gap-2.5">
@@ -881,37 +1182,47 @@ export function ConfigDashboard() {
             </button>
           </div>
         </div>
-
-        {/* Navegação por Abas */}
-        <div className="mx-auto max-w-5xl px-6">
-          <nav className="-mb-px flex gap-1 overflow-x-auto" aria-label="Abas de configuração">
-            {ABAS.map((aba) => {
-              const ativa = abaAtiva === aba.id;
-              return (
-                <button
-                  key={aba.id}
-                  type="button"
-                  onClick={() => handleTrocarAba(aba.id)}
-                  className={`whitespace-nowrap border-b-2 px-3.5 py-2.5 text-sm font-medium transition ${
-                    ativa
-                      ? 'border-zinc-900 text-zinc-900'
-                      : 'border-transparent text-zinc-500 hover:border-zinc-300 hover:text-zinc-800'
-                  }`}
-                >
-                  {aba.label}
-                  {aba.id === 'fila' && statusData && statusData.metricas.filaPendente > 0 && (
-                    <span className="ml-1.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800">
-                      {statusData.metricas.filaPendente}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-        </div>
       </header>
 
-      <main className="mx-auto max-w-5xl px-6 py-8">
+      {/* Navegação em Pílulas (2 linhas sem barra de rolagem) */}
+      <div className="mx-auto max-w-6xl px-6 pt-6">
+        <nav
+          className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-zinc-200 bg-white p-2 shadow-2xs"
+          aria-label="Abas de configuração"
+        >
+          {ABAS.map((aba) => {
+            const ativa = abaAtiva === aba.id;
+            return (
+              <button
+                key={aba.id}
+                type="button"
+                onClick={() => handleTrocarAba(aba.id)}
+                className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold uppercase tracking-wide transition ${
+                  ativa
+                    ? 'bg-[#162C4E] text-white shadow-xs'
+                    : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
+                }`}
+              >
+                <IconeAba id={aba.id} />
+                <span>{aba.label}</span>
+                {aba.id === 'fila' && statusData && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[11px] font-semibold ${
+                      ativa
+                        ? 'bg-white/20 text-white'
+                        : 'bg-zinc-100 text-zinc-700'
+                    }`}
+                  >
+                    {statusData.metricas.filaPendente}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      <main className="mx-auto max-w-6xl px-6 py-6">
         {/* ABA 1: VISÃO GERAL & TESTES */}
         {abaAtiva === 'visao-geral' && (
           <div className="space-y-6">
@@ -1208,6 +1519,170 @@ export function ConfigDashboard() {
                 ))}
               </div>
             )}
+          </div>
+        )}
+
+        {/* ABA: WHATSAPP & QR CODE */}
+        {abaAtiva === 'whatsapp' && (
+          <div className="space-y-6">
+            <div className="rounded-xl border border-zinc-200 bg-white p-6">
+              <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+                <div>
+                  <div className="flex items-center gap-2.5">
+                    <h2 className="text-base font-semibold text-zinc-900">
+                      Conexão WhatsApp (Evolution API)
+                    </h2>
+                    {whatsStatus && (
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                          whatsStatus.conectado
+                            ? 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20'
+                            : 'bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-600/20'
+                        }`}
+                      >
+                        {whatsStatus.conectado
+                          ? 'Conectado'
+                          : `Desconectado (${whatsStatus.state ?? 'aguardando'})`}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 text-sm text-zinc-500">
+                    Instância:{' '}
+                    <span className="font-mono text-xs text-zinc-700">
+                      {whatsStatus?.instancia ?? 'Carregando...'}
+                    </span>
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={carregandoWhats}
+                    onClick={() => void carregarWhatsApp()}
+                    className="rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+                  >
+                    {carregandoWhats ? 'Verificando...' : 'Atualizar / Gerar QR'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={carregandoWhats}
+                    onClick={() => void acaoWhatsApp('restart')}
+                    className="rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+                  >
+                    Reiniciar
+                  </button>
+                  {whatsStatus?.conectado && (
+                    <button
+                      type="button"
+                      disabled={carregandoWhats}
+                      onClick={() => void acaoWhatsApp('logout')}
+                      className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-medium text-red-700 hover:bg-red-100 disabled:opacity-50"
+                    >
+                      Desconectar
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {whatsStatus && !whatsStatus.conectado && (
+                <div className="mt-6 flex flex-col items-center rounded-xl border border-dashed border-zinc-300 bg-zinc-50 p-6 text-center">
+                  {whatsStatus.qrCodeBase64 ? (
+                    <>
+                      <p className="mb-3 text-sm font-medium text-zinc-800">
+                        Escaneie o QR Code com seu WhatsApp (Aparelhos conectados → Conectar aparelho)
+                      </p>
+                      <div className="rounded-xl bg-white p-3 shadow-xs">
+                        <Image
+                          src={whatsStatus.qrCodeBase64}
+                          alt="QR Code WhatsApp"
+                          width={224}
+                          height={224}
+                          unoptimized
+                          className="h-56 w-56"
+                        />
+                      </div>
+                      {whatsStatus.pairingCode && (
+                        <p className="mt-3 text-xs text-zinc-600">
+                          Código de pareamento:{' '}
+                          <strong className="font-mono">{whatsStatus.pairingCode}</strong>
+                        </p>
+                      )}
+                    </>
+                  ) : (
+                    <p className="text-sm text-zinc-500">
+                      Nenhum QR Code disponível no momento. Clique em &ldquo;Atualizar / Gerar QR&rdquo; ou &ldquo;Reiniciar&rdquo;.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-zinc-200 bg-white p-6 space-y-4">
+              <div>
+                <h3 className="text-base font-semibold text-zinc-900">
+                  Grupo de Destino (JID)
+                </h3>
+                <p className="mt-1 text-sm text-zinc-500">
+                  Escolha um grupo conectado abaixo ou informe o JID manualmente para alterar onde as ofertas são enviadas.
+                </p>
+              </div>
+
+              {whatsStatus?.grupos && whatsStatus.grupos.length > 0 && (
+                <div>
+                  <label className="block text-xs font-medium text-zinc-700">
+                    Selecionar grupo da instância conectada
+                  </label>
+                  <select
+                    value={targetJidInput}
+                    onChange={(e) => setTargetJidInput(e.target.value)}
+                    className="mt-1.5 w-full max-w-md rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                  >
+                    <option value="">-- Selecione um grupo --</option>
+                    {whatsStatus.grupos.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.subject} ({g.id})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <form onSubmit={salvarTargetJid} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-medium text-zinc-700">
+                    JID do Grupo / Destino
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={targetJidInput}
+                    onChange={(e) => setTargetJidInput(e.target.value)}
+                    placeholder="Ex.: 5511963366484-1438434793@g.us"
+                    className="mt-1.5 w-full max-w-md rounded-lg border border-zinc-300 bg-white px-3 py-2 font-mono text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={salvandoJid || !targetJidInput.trim()}
+                  className="rounded-lg bg-[#162C4E] px-4 py-2 text-sm font-medium text-white hover:bg-[#1e3a66] disabled:opacity-50"
+                >
+                  {salvandoJid ? 'Salvando...' : 'Salvar Grupo (JID)'}
+                </button>
+              </form>
+
+              {feedbackWhats && (
+                <div
+                  className={`rounded-lg px-4 py-2.5 text-xs font-medium ${
+                    feedbackWhats.tipo === 'ok'
+                      ? 'bg-emerald-50 text-emerald-800'
+                      : 'bg-red-50 text-red-700'
+                  }`}
+                >
+                  {feedbackWhats.texto}
+                </div>
+              )}
+            </div>
           </div>
         )}
 

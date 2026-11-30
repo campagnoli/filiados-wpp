@@ -1,3 +1,4 @@
+import { obterConfiguracoesAtivas } from '@/lib/configuracoes';
 import { supabaseAdmin } from '@/lib/supabase';
 import { enviarMensagemWhatsApp } from '@/services/disparadores/whatsapp';
 import type { FilaDisparoRow } from '@/types/ofertas';
@@ -39,6 +40,7 @@ export async function processarFilaDisparos(
     return { processadas: 0, enviadas: 0, falhas: 0 };
   }
 
+  const config = await obterConfiguracoesAtivas();
   let enviadas = 0;
   let falhas = 0;
 
@@ -47,6 +49,7 @@ export async function processarFilaDisparos(
     const resultado = await enviarMensagemWhatsApp(
       item.mensagem_formatada,
       item.imagem_url,
+      config.whatsappTargetJid,
     );
 
     const tentativas = item.tentativas + 1;

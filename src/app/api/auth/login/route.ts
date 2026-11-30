@@ -36,6 +36,7 @@ export async function POST(request: Request) {
       user: {
         id: data.user.id,
         email: data.user.email,
+        mustChangePassword: Boolean(data.user.user_metadata?.must_change_password),
       },
     });
 

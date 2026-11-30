@@ -41,7 +41,7 @@ export function getSessionTokenFromRequest(request: Request): string | null {
 
 export async function getAuthenticatedAdmin(
   request: Request,
-): Promise<{ id: string; email: string } | null> {
+): Promise<{ id: string; email: string; mustChangePassword: boolean } | null> {
   const token = getSessionTokenFromRequest(request);
   if (!token) return null;
 
@@ -54,6 +54,7 @@ export async function getAuthenticatedAdmin(
     return {
       id: data.user.id,
       email: data.user.email,
+      mustChangePassword: Boolean(data.user.user_metadata?.must_change_password),
     };
   } catch {
     return null;
