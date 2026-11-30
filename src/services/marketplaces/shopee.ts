@@ -6,7 +6,7 @@ const SHOPEE_GRAPHQL_ENDPOINT = 'https://open-api.affiliate.shopee.com.br/graphq
 
 const PRODUCT_OFFER_QUERY = `
   query ProductOfferSearch($keyword: String!) {
-    productOfferV2(keyword: $keyword, listType: 0, sortType: 2, limit: 15) {
+    productOfferV2(keyword: $keyword, listType: 0, sortType: 2, limit: 30) {
       nodes {
         itemId
         productName

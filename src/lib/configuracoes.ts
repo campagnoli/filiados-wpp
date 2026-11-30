@@ -56,7 +56,7 @@ export interface ConfiguracoesAtivas {
   termosPorCiclo: number;
   mensagensPorExecucao: number;
   intervaloDisparoMinutos: number;
-  proximoIndiceBusca: number;
+  proximoIndiceBusca?: number;
   ultimaCapturaResumo: UltimaCapturaResumo | null;
   whatsappTargetJid: string | null;
   origem: 'supabase' | 'padrao';
@@ -166,7 +166,7 @@ export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
     termosPorCiclo: 2,
     mensagensPorExecucao: 5,
     intervaloDisparoMinutos: 1,
-    proximoIndiceBusca: 0,
+    proximoIndiceBusca: undefined,
     ultimaCapturaResumo: null,
     whatsappTargetJid: process.env.EVOLUTION_TARGET_JID?.trim() || null,
     origem: 'padrao',
@@ -203,7 +203,10 @@ export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
     const porCiclo = Number(data.termos_por_ciclo);
     const msgsPorExecucao = Number(data.mensagens_por_execucao);
     const intervaloMin = Number(data.intervalo_disparo_minutos);
-    const proximoIndice = Number(data.proximo_indice_busca);
+    const proximoIndice =
+      data.proximo_indice_busca !== undefined && data.proximo_indice_busca !== null
+        ? Number(data.proximo_indice_busca)
+        : NaN;
     const ultimaCapturaResumo =
       data.ultima_captura_resumo && typeof data.ultima_captura_resumo === 'object'
         ? (data.ultima_captura_resumo as UltimaCapturaResumo)
@@ -227,7 +230,9 @@ export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
           ? intervaloMin
           : 1,
       proximoIndiceBusca:
-        Number.isFinite(proximoIndice) && proximoIndice >= 0 ? proximoIndice : 0,
+        Number.isFinite(proximoIndice) && proximoIndice >= 0
+          ? proximoIndice
+          : undefined,
       ultimaCapturaResumo,
       whatsappTargetJid:
         typeof data.whatsapp_target_jid === 'string' &&

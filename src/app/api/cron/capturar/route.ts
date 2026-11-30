@@ -30,10 +30,11 @@ export async function GET(request: Request) {
     const resumo = await processarEDeduplicarOfertas(ofertas);
     const timestamp = new Date().toISOString();
 
+    const indiceAtual = config.proximoIndiceBusca ?? 0;
     const totalTermos = Math.max(1, config.termosBusca.length);
     const proximoIndice = termoParam
-      ? config.proximoIndiceBusca
-      : (config.proximoIndiceBusca + termos.length) % totalTermos;
+      ? indiceAtual
+      : (indiceAtual + termos.length) % totalTermos;
 
     await registrarExecucaoCaptura(proximoIndice, {
       executadoEm: timestamp,
