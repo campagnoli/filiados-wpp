@@ -3,7 +3,7 @@ import { isAdminOrCronAuthorized } from '@/lib/auth';
 import {
   obterConfiguracoesAtivas,
   registrarExecucaoCaptura,
-  selecionarTermosRotativos,
+  selecionarGrupoETermosDaCaptura,
 } from '@/lib/configuracoes';
 import { capturarTodasOfertas } from '@/services/marketplaces';
 import { processarEDeduplicarOfertas } from '@/services/ofertas/deduplicador';
@@ -34,14 +34,19 @@ export async function GET(request: Request) {
       });
     }
 
-    const poolDeTermos = config.termosBusca;
+    const selecao = selecionarGrupoETermosDaCaptura(
+      config.gruposBusca,
+      config.termosPorCiclo,
+      config.proximoIndiceBusca,
+    );
+
     const termos = termoParam
       ? [termoParam]
-      : selecionarTermosRotativos(
-          poolDeTermos,
-          config.termosPorCiclo,
-          config.proximoIndiceBusca,
-        );
+      : selecao.termos.length > 0
+        ? selecao.termos
+        : config.termosBusca.slice(0, config.termosPorCiclo);
+
+    const grupoNome = termoParam ? 'Busca manual' : selecao.grupo?.nome;
 
     const ofertas = await capturarTodasOfertas(
       termos,
@@ -56,20 +61,20 @@ export async function GET(request: Request) {
     const resumo = await processarEDeduplicarOfertas(ofertas);
     const timestamp = new Date().toISOString();
 
-    const indiceAtual = config.proximoIndiceBusca ?? 0;
-    const totalTermos = Math.max(1, poolDeTermos.length);
     const proximoIndice = termoParam
-      ? indiceAtual
-      : (indiceAtual + termos.length) % totalTermos;
+      ? (config.proximoIndiceBusca ?? 0)
+      : selecao.proximoCiclo;
 
     await registrarExecucaoCaptura(proximoIndice, {
       executadoEm: timestamp,
+      grupoNome,
       termos,
       ...resumo,
     });
 
     return NextResponse.json({
       status: 'ok',
+      grupo: grupoNome ?? null,
       termos,
       ...resumo,
       timestamp,

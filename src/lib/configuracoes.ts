@@ -84,6 +84,7 @@ export const GRUPOS_BUSCA_PADRAO: GrupoBusca[] = [
 
 export interface UltimaCapturaResumo {
   executadoEm: string;
+  grupoNome?: string;
   termos: string[];
   analisadas: number;
   novas: number;
@@ -295,6 +296,42 @@ export function selecionarTermosRotativos(
   }
 
   return selecionados;
+}
+
+/**
+ * Seleciona 1 grupo ativo por execução (round-robin justo entre grupos)
+ * e os próximos termos dentro desse grupo.
+ */
+export function selecionarGrupoETermosDaCaptura(
+  gruposBusca: GrupoBusca[],
+  termosPorCiclo: number,
+  cicloAtual?: number,
+): { grupo: GrupoBusca | null; termos: string[]; proximoCiclo: number } {
+  const gruposAtivos = gruposBusca.filter((g) => g.ativo && g.termos.length > 0);
+  if (gruposAtivos.length === 0) {
+    return { grupo: null, termos: [], proximoCiclo: 0 };
+  }
+
+  const ciclo =
+    typeof cicloAtual === 'number' && Number.isFinite(cicloAtual) && cicloAtual >= 0
+      ? Math.floor(cicloAtual)
+      : Math.floor(Date.now() / 1000);
+
+  const grupoIndex = ciclo % gruposAtivos.length;
+  const grupo = gruposAtivos[grupoIndex];
+  const rodadaDoGrupo = Math.floor(ciclo / gruposAtivos.length);
+
+  const termos = selecionarTermosRotativos(
+    grupo.termos,
+    termosPorCiclo,
+    rodadaDoGrupo * termosPorCiclo,
+  );
+
+  return {
+    grupo,
+    termos,
+    proximoCiclo: ciclo + 1,
+  };
 }
 
 export async function registrarExecucaoCaptura(

@@ -1730,6 +1730,15 @@ export function ConfigDashboard() {
                   ).toLocaleString('pt-BR')}
                   ):
                 </span>{' '}
+                {statusData.regras.ultimaCapturaResumo.grupoNome && (
+                  <>
+                    grupo{' '}
+                    <strong className="text-zinc-900">
+                      {statusData.regras.ultimaCapturaResumo.grupoNome}
+                    </strong>{' '}
+                    ·{' '}
+                  </>
+                )}
                 termos{' '}
                 <span className="font-mono text-zinc-800">
                   {statusData.regras.ultimaCapturaResumo.termos.join(', ')}
