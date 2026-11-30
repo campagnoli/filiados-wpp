@@ -15,7 +15,10 @@ export async function GET(request: Request) {
     ),
     mercadolivre: Boolean(
       process.env.ML_AFFILIATE_TAG?.trim() &&
-        process.env.ML_AFFILIATE_TOOL?.trim(),
+        process.env.ML_AFFILIATE_TOOL?.trim() &&
+        ((process.env.ML_CLIENT_ID?.trim() &&
+          process.env.ML_CLIENT_SECRET?.trim()) ||
+          process.env.ML_ACCESS_TOKEN?.trim()),
     ),
     shopee: Boolean(
       process.env.SHOPEE_APP_ID?.trim() &&

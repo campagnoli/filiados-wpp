@@ -241,9 +241,14 @@ const INTEGRACOES_GUIA = [
     chave: 'mercadolivre' as const,
     nome: 'Mercado Livre Afiliados',
     descricao:
-      'Captura ofertas públicas com desconto real e anexa seus parâmetros de afiliado na URL.',
-    variaveis: ['ML_AFFILIATE_TAG', 'ML_AFFILIATE_TOOL'],
-    dica: 'Se as variáveis ficarem vazias, o conector ainda funciona e retorna a URL limpa.',
+      'Captura ofertas com desconto real e anexa seus parâmetros de afiliado na URL.',
+    variaveis: [
+      'ML_AFFILIATE_TAG',
+      'ML_AFFILIATE_TOOL',
+      'ML_CLIENT_ID',
+      'ML_CLIENT_SECRET',
+    ],
+    dica: 'O endpoint de busca exige OAuth (ML_CLIENT_ID e ML_CLIENT_SECRET de developers.mercadolivre.com.br).',
   },
   {
     chave: 'amazon' as const,
