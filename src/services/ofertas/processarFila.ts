@@ -4,6 +4,7 @@ import {
   type GrupoBusca,
 } from '@/lib/configuracoes';
 import { supabaseAdmin } from '@/lib/supabase';
+import { gerarChamadaGemini } from '@/services/ai/geminiCopy';
 import { enviarMensagemWhatsApp } from '@/services/disparadores/whatsapp';
 import type { FilaDisparoRow } from '@/types/ofertas';
 
@@ -125,9 +126,33 @@ export async function processarFilaDisparos(
 
   for (let i = 0; i < lote.length; i++) {
     const item = lote[i];
+    let textoBase = item.mensagem_formatada;
+
+    if (config.geminiCopyAtiva && item.historico_ofertas?.titulo) {
+      const chamada = await gerarChamadaGemini(
+        item.historico_ofertas.titulo,
+        config.geminiInstrucaoExtra,
+      );
+      if (chamada.texto) {
+        const tituloOriginalFormatado = `*${item.historico_ofertas.titulo}*`;
+        if (textoBase.includes(tituloOriginalFormatado)) {
+          textoBase = textoBase.replace(
+            tituloOriginalFormatado,
+            `*${chamada.texto}*`,
+          );
+        } else {
+          const blocos = textoBase.split('\n\n');
+          if (blocos.length >= 2) {
+            blocos[1] = `*${chamada.texto}*`;
+            textoBase = blocos.join('\n\n');
+          }
+        }
+      }
+    }
+
     const mensagemFinal = config.rodapeMensagem
-      ? `${item.mensagem_formatada}\n\n${config.rodapeMensagem}`
-      : item.mensagem_formatada;
+      ? `${textoBase}\n\n${config.rodapeMensagem}`
+      : textoBase;
     const imagemFinal = config.enviarComImagem ? item.imagem_url : null;
 
     const resultado = await enviarMensagemWhatsApp(

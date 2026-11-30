@@ -36,6 +36,7 @@ export async function GET(request: Request) {
       process.env.TELEGRAM_BOT_TOKEN?.trim() &&
         process.env.TELEGRAM_CHAT_ID?.trim(),
     ),
+    gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
   };
 
   let metricas = {

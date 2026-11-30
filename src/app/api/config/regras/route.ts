@@ -31,6 +31,8 @@ interface AtualizarRegrasBody {
   silencioAtivo?: unknown;
   silencioInicio?: unknown;
   silencioFim?: unknown;
+  geminiCopyAtiva?: unknown;
+  geminiInstrucaoExtra?: unknown;
 }
 
 export async function PUT(request: Request) {
@@ -99,6 +101,12 @@ export async function PUT(request: Request) {
       body.silencioInicio !== undefined ? Number(body.silencioInicio) : 23;
     const silencioFim =
       body.silencioFim !== undefined ? Number(body.silencioFim) : 7;
+    const geminiCopyAtiva =
+      typeof body.geminiCopyAtiva === 'boolean' ? body.geminiCopyAtiva : true;
+    const geminiInstrucaoExtra =
+      typeof body.geminiInstrucaoExtra === 'string'
+        ? body.geminiInstrucaoExtra.trim()
+        : '';
 
     if (termos.length === 0) {
       return NextResponse.json(
@@ -165,6 +173,8 @@ export async function PUT(request: Request) {
       silencio_ativo: silencioAtivo,
       silencio_inicio: Number.isInteger(silencioInicio) ? silencioInicio : 23,
       silencio_fim: Number.isInteger(silencioFim) ? silencioFim : 7,
+      gemini_copy_ativa: geminiCopyAtiva,
+      gemini_instrucao_extra: geminiInstrucaoExtra,
       atualizado_em: new Date().toISOString(),
     };
 
@@ -225,6 +235,8 @@ export async function PUT(request: Request) {
         silencioAtivo,
         silencioInicio,
         silencioFim,
+        geminiCopyAtiva,
+        geminiInstrucaoExtra,
         origem: 'supabase',
       },
     });

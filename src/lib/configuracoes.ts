@@ -111,6 +111,8 @@ export interface ConfiguracoesAtivas {
   silencioAtivo: boolean;
   silencioInicio: number;
   silencioFim: number;
+  geminiCopyAtiva: boolean;
+  geminiInstrucaoExtra: string;
   proximoIndiceBusca?: number;
   ultimaCapturaResumo: UltimaCapturaResumo | null;
   whatsappTargetJid: string | null;
@@ -335,6 +337,8 @@ export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
     silencioAtivo: false,
     silencioInicio: 23,
     silencioFim: 7,
+    geminiCopyAtiva: true,
+    geminiInstrucaoExtra: '',
     proximoIndiceBusca: undefined,
     ultimaCapturaResumo: null,
     whatsappTargetJid: process.env.EVOLUTION_TARGET_JID?.trim() || null,
@@ -448,6 +452,14 @@ export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
         Number(data.silencio_fim) <= 23
           ? Number(data.silencio_fim)
           : 7,
+      geminiCopyAtiva:
+        typeof data.gemini_copy_ativa === 'boolean'
+          ? data.gemini_copy_ativa
+          : true,
+      geminiInstrucaoExtra:
+        typeof data.gemini_instrucao_extra === 'string'
+          ? data.gemini_instrucao_extra.trim()
+          : '',
       proximoIndiceBusca:
         Number.isFinite(proximoIndice) && proximoIndice >= 0
           ? proximoIndice
