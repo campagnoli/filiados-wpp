@@ -46,6 +46,12 @@ export async function GET(request: Request) {
     const ofertas = await capturarTodasOfertas(
       termos,
       config.descontoMinimoPercentual,
+      {
+        marketplacesAtivos: config.marketplacesAtivos,
+        precoMinimo: config.precoMinimo,
+        precoMaximo: config.precoMaximo,
+        palavrasProibidas: config.palavrasProibidas,
+      },
     );
     const resumo = await processarEDeduplicarOfertas(ofertas);
     const timestamp = new Date().toISOString();

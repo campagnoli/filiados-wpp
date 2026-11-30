@@ -4,6 +4,13 @@ import {
   selecionarTermosDoCiclo,
 } from '@/config/buscas';
 import { supabaseAdmin } from '@/lib/supabase';
+import type { Marketplace } from '@/types/ofertas';
+
+const MARKETPLACES_VALIDOS: readonly Marketplace[] = [
+  'mercadolivre',
+  'shopee',
+  'amazon',
+];
 
 export interface GrupoBusca {
   id: string;
@@ -97,6 +104,13 @@ export interface ConfiguracoesAtivas {
   rodapeMensagem: string;
   capturaAtiva: boolean;
   enviosAtivos: boolean;
+  precoMinimo: number;
+  precoMaximo: number;
+  palavrasProibidas: string[];
+  marketplacesAtivos: Marketplace[];
+  silencioAtivo: boolean;
+  silencioInicio: number;
+  silencioFim: number;
   proximoIndiceBusca?: number;
   ultimaCapturaResumo: UltimaCapturaResumo | null;
   whatsappTargetJid: string | null;
@@ -202,7 +216,11 @@ export function obterHoraAtualBrasilia(): number {
   return Number.isFinite(hora) ? hora : new Date().getUTCHours();
 }
 
-function horarioPertenceAFaixa(hora: number, inicio: number, fim: number): boolean {
+export function horarioPertenceAFaixa(
+  hora: number,
+  inicio: number,
+  fim: number,
+): boolean {
   if (inicio <= fim) {
     return hora >= inicio && hora <= fim;
   }
@@ -310,6 +328,13 @@ export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
     rodapeMensagem: '',
     capturaAtiva: true,
     enviosAtivos: true,
+    precoMinimo: 0,
+    precoMaximo: 0,
+    palavrasProibidas: ['usado', 'reembalado', 'pelicula', 'capa protetora'],
+    marketplacesAtivos: ['mercadolivre', 'shopee', 'amazon'],
+    silencioAtivo: false,
+    silencioInicio: 23,
+    silencioFim: 7,
     proximoIndiceBusca: undefined,
     ultimaCapturaResumo: null,
     whatsappTargetJid: process.env.EVOLUTION_TARGET_JID?.trim() || null,
@@ -391,6 +416,38 @@ export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
         typeof data.captura_ativa === 'boolean' ? data.captura_ativa : true,
       enviosAtivos:
         typeof data.envios_ativos === 'boolean' ? data.envios_ativos : true,
+      precoMinimo:
+        Number.isFinite(Number(data.preco_minimo)) && Number(data.preco_minimo) >= 0
+          ? Number(data.preco_minimo)
+          : 0,
+      precoMaximo:
+        Number.isFinite(Number(data.preco_maximo)) && Number(data.preco_maximo) >= 0
+          ? Number(data.preco_maximo)
+          : 0,
+      palavrasProibidas: Array.isArray(data.palavras_proibidas)
+        ? data.palavras_proibidas
+            .map((p: unknown) => String(p).trim().toLowerCase())
+            .filter(Boolean)
+        : fallback.palavrasProibidas,
+      marketplacesAtivos: Array.isArray(data.marketplaces_ativos)
+        ? (data.marketplaces_ativos.filter((m: unknown) =>
+            (MARKETPLACES_VALIDOS as readonly string[]).includes(String(m)),
+          ) as Marketplace[])
+        : fallback.marketplacesAtivos,
+      silencioAtivo:
+        typeof data.silencio_ativo === 'boolean' ? data.silencio_ativo : false,
+      silencioInicio:
+        Number.isInteger(Number(data.silencio_inicio)) &&
+        Number(data.silencio_inicio) >= 0 &&
+        Number(data.silencio_inicio) <= 23
+          ? Number(data.silencio_inicio)
+          : 23,
+      silencioFim:
+        Number.isInteger(Number(data.silencio_fim)) &&
+        Number(data.silencio_fim) >= 0 &&
+        Number(data.silencio_fim) <= 23
+          ? Number(data.silencio_fim)
+          : 7,
       proximoIndiceBusca:
         Number.isFinite(proximoIndice) && proximoIndice >= 0
           ? proximoIndice

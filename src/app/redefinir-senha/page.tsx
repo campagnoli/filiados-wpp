@@ -83,7 +83,7 @@ export default function RedefinirSenhaPage() {
             FW
           </span>
           <h1 className="text-lg font-semibold text-zinc-900">
-            Redefinir Senha
+            Gestão Tata Promos — Redefinir Senha
           </h1>
         </div>
 

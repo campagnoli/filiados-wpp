@@ -7,11 +7,16 @@ import type {
   RegraHorario,
   UltimaCapturaResumo,
 } from '@/lib/configuracoes';
-import type { StatusDisparo } from '@/types/ofertas';
+import type {
+  HistoricoOfertaRow,
+  Marketplace,
+  StatusDisparo,
+} from '@/types/ofertas';
 
 type AbaId =
   | 'visao-geral'
   | 'fila'
+  | 'historico'
   | 'conexoes'
   | 'cadencia'
   | 'busca'
@@ -73,6 +78,13 @@ interface StatusResponse {
     rodapeMensagem?: string;
     capturaAtiva?: boolean;
     enviosAtivos?: boolean;
+    precoMinimo?: number;
+    precoMaximo?: number;
+    palavrasProibidas?: string[];
+    marketplacesAtivos?: Marketplace[];
+    silencioAtivo?: boolean;
+    silencioInicio?: number;
+    silencioFim?: number;
     ultimaCapturaResumo?: UltimaCapturaResumo | null;
     origem: 'supabase' | 'padrao';
   };
@@ -105,10 +117,11 @@ interface ResultadoTeste {
 const ABAS: Array<{ id: AbaId; label: string }> = [
   { id: 'visao-geral', label: 'Visão Geral' },
   { id: 'fila', label: 'Fila de Disparos' },
+  { id: 'historico', label: 'Histórico' },
   { id: 'conexoes', label: 'Conexões e WhatsApp' },
   { id: 'cadencia', label: 'Cadência e Mensagem' },
   { id: 'busca', label: 'Grupos de Busca' },
-  { id: 'desconto', label: '% Desconto' },
+  { id: 'desconto', label: 'Filtros e Preço' },
   { id: 'cron', label: 'Cron Job' },
   { id: 'usuarios', label: 'Usuários' },
 ];
@@ -126,6 +139,14 @@ function IconeAba({ id }: { id: AbaId }) {
       return (
         <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
           <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
+        </svg>
+      );
+    case 'historico':
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+          <path d="M3 3v5h5" />
+          <path d="M12 7v5l4 2" />
         </svg>
       );
     case 'conexoes':
@@ -346,6 +367,32 @@ export function ConfigDashboard() {
   const [rodapeMensagem, setRodapeMensagem] = useState('');
   const [capturaAtiva, setCapturaAtiva] = useState(true);
   const [enviosAtivos, setEnviosAtivos] = useState(true);
+  const [precoMinimo, setPrecoMinimo] = useState(0);
+  const [precoMaximo, setPrecoMaximo] = useState(0);
+  const [palavrasProibidas, setPalavrasProibidas] = useState<string[]>([
+    'usado',
+    'reembalado',
+    'pelicula',
+    'capa protetora',
+  ]);
+  const [novaPalavraProibida, setNovaPalavraProibida] = useState('');
+  const [marketplacesAtivos, setMarketplacesAtivos] = useState<Marketplace[]>([
+    'mercadolivre',
+    'shopee',
+    'amazon',
+  ]);
+  const [silencioAtivo, setSilencioAtivo] = useState(false);
+  const [silencioInicio, setSilencioInicio] = useState(23);
+  const [silencioFim, setSilencioFim] = useState(7);
+
+  // Histórico de Ofertas
+  const [historicoItens, setHistoricoItens] = useState<HistoricoOfertaRow[]>([]);
+  const [carregandoHistorico, setCarregandoHistorico] = useState(false);
+  const [filtroHistoricoQ, setFiltroHistoricoQ] = useState('');
+  const [filtroHistoricoMp, setFiltroHistoricoMp] = useState<'todos' | Marketplace>('todos');
+  const [reenviandoId, setReenviandoId] = useState<number | null>(null);
+  const [feedbackHistorico, setFeedbackHistorico] = useState<string | null>(null);
+
   const [alterandoPausa, setAlterandoPausa] = useState<'captura' | 'envios' | null>(null);
   const [erroPausa, setErroPausa] = useState<string | null>(null);
   const [salvandoRegras, setSalvandoRegras] = useState(false);
@@ -413,6 +460,27 @@ export function ConfigDashboard() {
     }
     if (typeof json.regras.enviosAtivos === 'boolean') {
       setEnviosAtivos(json.regras.enviosAtivos);
+    }
+    if (typeof json.regras.precoMinimo === 'number') {
+      setPrecoMinimo(json.regras.precoMinimo);
+    }
+    if (typeof json.regras.precoMaximo === 'number') {
+      setPrecoMaximo(json.regras.precoMaximo);
+    }
+    if (Array.isArray(json.regras.palavrasProibidas)) {
+      setPalavrasProibidas(json.regras.palavrasProibidas);
+    }
+    if (Array.isArray(json.regras.marketplacesAtivos) && json.regras.marketplacesAtivos.length > 0) {
+      setMarketplacesAtivos(json.regras.marketplacesAtivos);
+    }
+    if (typeof json.regras.silencioAtivo === 'boolean') {
+      setSilencioAtivo(json.regras.silencioAtivo);
+    }
+    if (typeof json.regras.silencioInicio === 'number') {
+      setSilencioInicio(json.regras.silencioInicio);
+    }
+    if (typeof json.regras.silencioFim === 'number') {
+      setSilencioFim(json.regras.silencioFim);
     }
   }, []);
 
@@ -613,10 +681,40 @@ export function ConfigDashboard() {
     setMensagemAuth(null);
   }
 
+  const carregarHistorico = useCallback(
+    async (q = '', mp: 'todos' | Marketplace = 'todos') => {
+      setCarregandoHistorico(true);
+      setFeedbackHistorico(null);
+      try {
+        const params = new URLSearchParams();
+        if (q.trim()) params.set('q', q.trim());
+        if (mp !== 'todos') params.set('marketplace', mp);
+        const queryStr = params.toString() ? `?${params.toString()}` : '';
+        const res = await fetch(`/api/historico${queryStr}`, {
+          credentials: 'same-origin',
+        });
+        const json = (await res.json()) as {
+          itens?: HistoricoOfertaRow[];
+          error?: string;
+        };
+        if (res.ok && json.itens) {
+          setHistoricoItens(json.itens);
+        } else if (json.error) {
+          setFeedbackHistorico(json.error);
+        }
+      } finally {
+        setCarregandoHistorico(false);
+      }
+    },
+    [],
+  );
+
   function handleTrocarAba(novaAba: AbaId) {
     setAbaAtiva(novaAba);
     if (novaAba === 'fila') {
       void carregarFila(filtroFila);
+    } else if (novaAba === 'historico') {
+      void carregarHistorico(filtroHistoricoQ, filtroHistoricoMp);
     } else if (novaAba === 'usuarios') {
       void carregarUsuarios();
     } else if (novaAba === 'conexoes') {
@@ -933,6 +1031,13 @@ export function ConfigDashboard() {
           intervaloDisparoMinutos,
           enviarComImagem,
           rodapeMensagem,
+          precoMinimo,
+          precoMaximo,
+          palavrasProibidas,
+          marketplacesAtivos,
+          silencioAtivo,
+          silencioInicio,
+          silencioFim,
         }),
       });
 
@@ -1051,6 +1156,50 @@ export function ConfigDashboard() {
     await carregarUsuarios();
   }
 
+  async function reenviarOfertaHistorico(ofertaId: number, titulo: string) {
+    setReenviandoId(ofertaId);
+    setFeedbackHistorico(null);
+    try {
+      const res = await fetch('/api/historico', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ ofertaId }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setFeedbackHistorico(json.error ?? 'Erro ao reenviar oferta para a fila.');
+        return;
+      }
+      setFeedbackHistorico(`"${titulo}" adicionada novamente na Fila de Disparos!`);
+      await carregarStatus();
+    } finally {
+      setReenviandoId(null);
+    }
+  }
+
+  function adicionarPalavraProibida() {
+    const limpo = novaPalavraProibida.trim().toLowerCase();
+    if (!limpo) return;
+    if (!palavrasProibidas.includes(limpo)) {
+      setPalavrasProibidas((prev) => [...prev, limpo]);
+    }
+    setNovaPalavraProibida('');
+  }
+
+  function removerPalavraProibida(palavra: string) {
+    setPalavrasProibidas((prev) => prev.filter((p) => p !== palavra));
+  }
+
+  function alternarMarketplaceAtivo(mp: Marketplace) {
+    setMarketplacesAtivos((prev) => {
+      if (prev.includes(mp)) {
+        return prev.length > 1 ? prev.filter((m) => m !== mp) : prev;
+      }
+      return [...prev, mp];
+    });
+  }
+
   async function copiarTexto(id: string, texto: string) {
     try {
       await navigator.clipboard.writeText(texto);
@@ -1082,7 +1231,9 @@ export function ConfigDashboard() {
               className="h-9 w-9 rounded-lg object-cover"
             />
             <div>
-              <h1 className="text-lg font-semibold text-zinc-900">Filiados WPP</h1>
+              <h1 className="text-lg font-semibold text-zinc-900">
+                Gestão Tata Promos
+              </h1>
               <p className="text-xs text-zinc-500">
                 {modoEsqueciSenha
                   ? 'Recuperação de senha administrativa'
@@ -1301,7 +1452,7 @@ export function ConfigDashboard() {
             />
             <div className="min-w-0">
               <h1 className="truncate text-base font-semibold tracking-tight text-zinc-900 sm:text-lg">
-                Filiados WPP — Configurações e Fila
+                Gestão Tata Promos
               </h1>
               <p className="truncate text-xs text-zinc-500">
                 Conectado como <strong className="text-zinc-700">{usuarioLogado.email}</strong> (Admin)
@@ -1758,7 +1909,142 @@ export function ConfigDashboard() {
           </div>
         )}
 
-        {/* ABA: CONEXÕES & WHATSAPP (COM SUB-ABAS) */}
+        {/* ABA: HISTÓRICO DE OFERTAS */}
+        {abaAtiva === 'historico' && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-zinc-200 bg-white p-5 space-y-4">
+              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                <div>
+                  <h2 className="text-base font-semibold text-zinc-900">
+                    Histórico de Ofertas Capturadas
+                  </h2>
+                  <p className="mt-0.5 text-sm text-zinc-500">
+                    Consulte ofertas já registradas, acompanhe o menor preço histórico e reenvie qualquer promoção para a fila com 1 clique.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void carregarHistorico(filtroHistoricoQ, filtroHistoricoMp)}
+                  disabled={carregandoHistorico}
+                  className="w-full shrink-0 rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 sm:w-auto"
+                >
+                  {carregandoHistorico ? 'Buscando...' : 'Atualizar Histórico'}
+                </button>
+              </div>
+
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <input
+                  type="text"
+                  value={filtroHistoricoQ}
+                  onChange={(e) => setFiltroHistoricoQ(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void carregarHistorico(filtroHistoricoQ, filtroHistoricoMp);
+                    }
+                  }}
+                  placeholder="Buscar oferta por título..."
+                  className="flex-1 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                />
+                <select
+                  value={filtroHistoricoMp}
+                  onChange={(e) => {
+                    const mp = e.target.value as 'todos' | Marketplace;
+                    setFiltroHistoricoMp(mp);
+                    void carregarHistorico(filtroHistoricoQ, mp);
+                  }}
+                  className="rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
+                >
+                  <option value="todos">Todos os marketplaces</option>
+                  <option value="shopee">Shopee</option>
+                  <option value="mercadolivre">Mercado Livre</option>
+                  <option value="amazon">Amazon</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => void carregarHistorico(filtroHistoricoQ, filtroHistoricoMp)}
+                  className="rounded-lg bg-[#162C4E] px-4 py-2 text-sm font-medium text-white hover:bg-[#1e3a66]"
+                >
+                  Filtrar
+                </button>
+              </div>
+            </div>
+
+            {feedbackHistorico && (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800">
+                {feedbackHistorico}
+              </div>
+            )}
+
+            {historicoItens.length === 0 ? (
+              <div className="rounded-xl border border-zinc-200 bg-white p-8 text-center text-sm text-zinc-500">
+                Nenhuma oferta encontrada no histórico para esse filtro.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {historicoItens.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex flex-col justify-between gap-4 rounded-xl border border-zinc-200 bg-white p-4 sm:flex-row sm:items-center"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded bg-zinc-100 px-2 py-0.5 text-xs font-semibold uppercase text-zinc-700">
+                          {item.marketplace}
+                        </span>
+                        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">
+                          {item.percentual_desconto}% OFF
+                        </span>
+                        <span className="text-xs text-zinc-400">
+                          Atualizado em{' '}
+                          {new Date(item.atualizado_em).toLocaleString('pt-BR')}
+                        </span>
+                      </div>
+
+                      <p className="text-sm font-semibold text-zinc-900">
+                        {item.titulo}
+                      </p>
+
+                      <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-600">
+                        <span>
+                          Preço atual:{' '}
+                          <strong className="text-zinc-900">
+                            R$ {Number(item.ultimo_preco).toFixed(2).replace('.', ',')}
+                          </strong>
+                        </span>
+                        <span>
+                          Menor histórico:{' '}
+                          <strong>
+                            R$ {Number(item.menor_preco_historico).toFixed(2).replace('.', ',')}
+                          </strong>
+                        </span>
+                        <a
+                          href={item.url_afiliado}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-medium text-[#162C4E] underline"
+                        >
+                          Abrir link afiliado
+                        </a>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={reenviandoId === item.id}
+                      onClick={() => void reenviarOfertaHistorico(item.id, item.titulo)}
+                      className="w-full shrink-0 rounded-lg bg-[#162C4E] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#1e3a66] disabled:opacity-50 sm:w-auto"
+                    >
+                      {reenviandoId === item.id ? 'Enfileirando...' : 'Reenviar para Fila'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ABA: CONEXÕES E WHATSAPP (COM SUB-ABAS) */}
         {abaAtiva === 'conexoes' && (
           <div className="space-y-6">
             <div className="flex flex-wrap gap-2 rounded-xl border border-zinc-200 bg-white p-1.5 w-full sm:w-fit">
@@ -2167,6 +2453,60 @@ export function ConfigDashboard() {
                   placeholder="Ex.: ⚡ Preço sujeito a alteração sem aviso prévio!"
                   className="mt-2 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
                 />
+              </div>
+
+              <div className="border-t border-zinc-100 pt-4 space-y-3">
+                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                  <div>
+                    <p className="text-sm font-medium text-zinc-800">
+                      Horário de Silêncio (Não Perturbe)
+                    </p>
+                    <p className="text-xs text-zinc-500">
+                      Pausa os envios automáticos no WhatsApp durante a madrugada (as ofertas continuam sendo capturadas e ficam na fila).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSilencioAtivo((prev) => !prev)}
+                    className={`w-fit rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                      silencioAtivo
+                        ? 'bg-[#162C4E] text-white'
+                        : 'bg-zinc-200 text-zinc-700'
+                    }`}
+                  >
+                    {silencioAtivo ? 'Silêncio Ativo' : 'Desativado'}
+                  </button>
+                </div>
+
+                {silencioAtivo && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-700">
+                    <span>Não enviar das</span>
+                    <select
+                      value={silencioInicio}
+                      onChange={(e) => setSilencioInicio(Number(e.target.value))}
+                      className="rounded-lg border border-zinc-300 bg-white px-2 py-1.5 font-mono text-xs text-zinc-900"
+                    >
+                      {Array.from({ length: 24 }, (_, h) => (
+                        <option key={h} value={h}>
+                          {String(h).padStart(2, '0')}h
+                        </option>
+                      ))}
+                    </select>
+                    <span>até</span>
+                    <select
+                      value={silencioFim}
+                      onChange={(e) => setSilencioFim(Number(e.target.value))}
+                      className="rounded-lg border border-zinc-300 bg-white px-2 py-1.5 font-mono text-xs text-zinc-900"
+                    >
+                      {Array.from({ length: 24 }, (_, h) => (
+                        <option key={h} value={h}>
+                          {String(h).padStart(2, '0')}h59
+                        </option>
+                      ))}
+                    </select>
+                    <span className="text-zinc-500">(Horário de Brasília)</span>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -2598,15 +2938,15 @@ export function ConfigDashboard() {
           </div>
         )}
 
-        {/* ABA 5: % DE DESCONTO */}
+        {/* ABA 5: FILTROS INTELIGENTES E PREÇO */}
         {abaAtiva === 'desconto' && (
           <div className="rounded-xl border border-zinc-200 bg-white p-6 space-y-6">
             <div>
               <h2 className="text-base font-semibold text-zinc-900">
-                Configurações de % de Desconto
+                Filtros Inteligentes, Preço e Desconto
               </h2>
               <p className="mt-1 text-sm text-zinc-500">
-                Apenas produtos com desconto real igual ou superior a este percentual entram no histórico e vão para a fila do WhatsApp.
+                Refine a curadoria automática para evitar itens baratos demais (acessórios/capas), produtos fora da faixa ou lojas desativadas.
               </p>
             </div>
 
@@ -2615,7 +2955,7 @@ export function ConfigDashboard() {
                 <span className="text-sm font-medium text-zinc-800">
                   Desconto mínimo exigido
                 </span>
-                <span className="rounded-lg bg-zinc-900 px-3 py-1 text-sm font-bold text-white">
+                <span className="rounded-lg bg-[#162C4E] px-3 py-1 text-sm font-bold text-white">
                   {descontoMinimo}% OFF
                 </span>
               </div>
@@ -2627,7 +2967,7 @@ export function ConfigDashboard() {
                 step={1}
                 value={descontoMinimo}
                 onChange={(e) => setDescontoMinimo(Number(e.target.value))}
-                className="mt-4 w-full accent-zinc-900"
+                className="mt-4 w-full accent-[#162C4E]"
               />
 
               <div className="mt-3 flex items-center gap-3">
@@ -2646,11 +2986,138 @@ export function ConfigDashboard() {
               </div>
             </div>
 
-            <div className="rounded-lg border border-zinc-200 bg-white p-4 text-xs text-zinc-600 space-y-1">
-              <p className="font-semibold text-zinc-800">Como o filtro funciona:</p>
-              <p>1. O produto precisa ter preço atual maior que zero e preço anterior maior que o atual.</p>
-              <p>2. Se o percentual calculado for menor que {descontoMinimo}%, ele é descartado.</p>
-              <p>3. Se o produto já foi enviado antes, ele só volta para a fila se o preço cair novamente.</p>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-4">
+                <label
+                  htmlFor="preco-minimo"
+                  className="block text-sm font-medium text-zinc-800"
+                >
+                  Preço mínimo (R$)
+                </label>
+                <p className="mt-0.5 text-xs text-zinc-500">
+                  Evita acessórios baratos. Use 0 para não limitar.
+                </p>
+                <input
+                  id="preco-minimo"
+                  type="number"
+                  min={0}
+                  step="1"
+                  value={precoMinimo}
+                  onChange={(e) => setPrecoMinimo(Number(e.target.value))}
+                  className="mt-2 w-32 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                />
+              </div>
+
+              <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-4">
+                <label
+                  htmlFor="preco-maximo"
+                  className="block text-sm font-medium text-zinc-800"
+                >
+                  Preço máximo (R$)
+                </label>
+                <p className="mt-0.5 text-xs text-zinc-500">
+                  Teto de valor para o público do grupo. Use 0 para ilimitado.
+                </p>
+                <input
+                  id="preco-maximo"
+                  type="number"
+                  min={0}
+                  step="1"
+                  value={precoMaximo}
+                  onChange={(e) => setPrecoMaximo(Number(e.target.value))}
+                  className="mt-2 w-32 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-zinc-200 bg-white p-4 space-y-3">
+              <div>
+                <p className="text-sm font-medium text-zinc-800">
+                  Marketplaces ativos na captura
+                </p>
+                <p className="text-xs text-zinc-500">
+                  Ative ou pause lojas individualmente sem precisar apagar chaves na Vercel.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {(
+                  [
+                    { id: 'shopee', label: 'Shopee' },
+                    { id: 'mercadolivre', label: 'Mercado Livre' },
+                    { id: 'amazon', label: 'Amazon' },
+                  ] as const
+                ).map((mp) => {
+                  const ativo = marketplacesAtivos.includes(mp.id);
+                  return (
+                    <button
+                      key={mp.id}
+                      type="button"
+                      onClick={() => alternarMarketplaceAtivo(mp.id)}
+                      className={`rounded-lg border px-3.5 py-2 text-xs font-semibold transition ${
+                        ativo
+                          ? 'border-[#162C4E] bg-[#162C4E] text-white'
+                          : 'border-zinc-200 bg-zinc-50 text-zinc-600 hover:bg-zinc-100'
+                      }`}
+                    >
+                      {ativo ? '✓ ' : ''}
+                      {mp.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-zinc-200 bg-white p-4 space-y-3">
+              <div>
+                <p className="text-sm font-medium text-zinc-800">
+                  Palavras proibidas (Lista Negra)
+                </p>
+                <p className="text-xs text-zinc-500">
+                  Qualquer produto cujo título contenha uma dessas palavras é descartado automaticamente.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  value={novaPalavraProibida}
+                  onChange={(e) => setNovaPalavraProibida(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      adicionarPalavraProibida();
+                    }
+                  }}
+                  placeholder="Ex.: recondicionado, parafuso..."
+                  className="w-full max-w-xs rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={adicionarPalavraProibida}
+                  className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-medium text-zinc-800 hover:bg-zinc-100"
+                >
+                  Adicionar
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {palavrasProibidas.map((palavra) => (
+                  <span
+                    key={palavra}
+                    className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-medium text-red-700"
+                  >
+                    {palavra}
+                    <button
+                      type="button"
+                      onClick={() => removerPalavraProibida(palavra)}
+                      className="ml-0.5 text-red-400 hover:text-red-700"
+                      title={`Remover ${palavra}`}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-3 border-t border-zinc-100 pt-4">
@@ -2658,9 +3125,9 @@ export function ConfigDashboard() {
                 type="button"
                 disabled={salvandoRegras}
                 onClick={() => void salvarRegras()}
-                className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:opacity-50"
+                className="w-full rounded-lg bg-[#162C4E] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#1e3a66] disabled:opacity-50 sm:w-auto"
               >
-                {salvandoRegras ? 'Salvando...' : 'Salvar % de Desconto'}
+                {salvandoRegras ? 'Salvando...' : 'Salvar Filtros e Preço'}
               </button>
             </div>
 

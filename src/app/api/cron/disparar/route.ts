@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server';
 import { isAdminOrCronAuthorized } from '@/lib/auth';
-import { obterConfiguracoesAtivas } from '@/lib/configuracoes';
+import {
+  horarioPertenceAFaixa,
+  obterConfiguracoesAtivas,
+  obterHoraAtualBrasilia,
+} from '@/lib/configuracoes';
 import { supabaseAdmin } from '@/lib/supabase';
 import { processarFilaDisparos } from '@/services/ofertas/processarFila';
 
@@ -25,6 +29,26 @@ export async function GET(request: Request) {
         status: 'ok',
         pausado: true,
         mensagem: 'Envios automáticos pausados nas configurações.',
+        processadas: 0,
+        enviadas: 0,
+        falhas: 0,
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    if (
+      !ehManual &&
+      config.silencioAtivo &&
+      horarioPertenceAFaixa(
+        obterHoraAtualBrasilia(),
+        config.silencioInicio,
+        config.silencioFim,
+      )
+    ) {
+      return NextResponse.json({
+        status: 'ok',
+        pausadoSilencio: true,
+        mensagem: `Horário de silêncio ativo (${config.silencioInicio}h às ${config.silencioFim}h).`,
         processadas: 0,
         enviadas: 0,
         falhas: 0,

@@ -13,9 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Filiados WPP — Painel de Configurações',
+  title: 'Gestão Tata Promos',
   description:
-    'Painel simples e didático para configurar integrações, testar capturas e acompanhar disparos de ofertas.',
+    'Painel administrativo do sistema Gestão Tata Promos para captura, curadoria e disparo de ofertas.',
 };
 
 export default function RootLayout({ children }: LayoutProps<'/'>) {
