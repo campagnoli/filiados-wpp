@@ -16,6 +16,11 @@ export const metadata: Metadata = {
   title: 'Gestão Tata Promos',
   description:
     'Painel administrativo do sistema Gestão Tata Promos para captura, curadoria e disparo de ofertas.',
+  icons: {
+    icon: '/favicon.jpg?v=2',
+    shortcut: '/favicon.jpg?v=2',
+    apple: '/icone.jpg?v=2',
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<'/'>) {
