@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { isCronAuthorized } from '@/lib/auth';
+import { isAdminOrCronAuthorized } from '@/lib/auth';
 import {
   obterConfiguracoesAtivas,
   selecionarTermosRotativos,
@@ -8,7 +8,7 @@ import { capturarTodasOfertas } from '@/services/marketplaces';
 import { processarEDeduplicarOfertas } from '@/services/ofertas/deduplicador';
 
 export async function GET(request: Request) {
-  if (!isCronAuthorized(request.headers.get('authorization'))) {
+  if (!(await isAdminOrCronAuthorized(request))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 

@@ -4,7 +4,23 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import type { GrupoBusca } from '@/lib/configuracoes';
 import type { StatusDisparo } from '@/types/ofertas';
 
-type AbaId = 'visao-geral' | 'fila' | 'cadencia' | 'busca' | 'desconto' | 'conexoes' | 'cron';
+type AbaId =
+  | 'visao-geral'
+  | 'fila'
+  | 'cadencia'
+  | 'busca'
+  | 'desconto'
+  | 'conexoes'
+  | 'cron'
+  | 'usuarios';
+
+interface UsuarioAdmin {
+  id: string;
+  email: string;
+  role?: string;
+  criadoEm?: string;
+  ultimoLoginEm?: string | null;
+}
 
 interface StatusResponse {
   integracoes: {
@@ -59,8 +75,6 @@ interface ResultadoTeste {
   dados: unknown;
 }
 
-const SESSION_KEY = 'filiados_wpp_cron_secret';
-
 const ABAS: Array<{ id: AbaId; label: string }> = [
   { id: 'visao-geral', label: 'Visão Geral & Testes' },
   { id: 'fila', label: 'Fila de Disparos' },
@@ -69,6 +83,7 @@ const ABAS: Array<{ id: AbaId; label: string }> = [
   { id: 'desconto', label: '% de Desconto' },
   { id: 'conexoes', label: 'Conexões' },
   { id: 'cron', label: 'Agendamento (Cron)' },
+  { id: 'usuarios', label: 'Usuários' },
 ];
 
 const INTEGRACOES_GUIA = [
@@ -91,7 +106,7 @@ const INTEGRACOES_GUIA = [
       'EVOLUTION_INSTANCE',
       'EVOLUTION_TARGET_JID',
     ],
-    dica: 'Cada execução envia até 5 mensagens com intervalo de 1,5s para evitar bloqueios.',
+    dica: 'Cada execução envia conforme a cadência configurada, com intervalo de 1,5s entre mensagens.',
   },
   {
     chave: 'shopee' as const,
@@ -126,15 +141,7 @@ const INTEGRACOES_GUIA = [
   },
 ];
 
-function BadgeStatus({ ativo, carregado }: { ativo?: boolean; carregado: boolean }) {
-  if (!carregado) {
-    return (
-      <span className="inline-flex items-center rounded-full bg-zinc-100 px-2.5 py-0.5 text-xs font-medium text-zinc-500">
-        Desbloqueie para ver
-      </span>
-    );
-  }
-
+function BadgeStatus({ ativo }: { ativo: boolean }) {
   return ativo ? (
     <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
       <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
@@ -171,11 +178,21 @@ function BadgeStatusFila({ status }: { status: StatusDisparo }) {
 }
 
 export function ConfigDashboard() {
+  // Autenticação
+  const [verificandoSessao, setVerificandoSessao] = useState(true);
+  const [usuarioLogado, setUsuarioLogado] = useState<UsuarioAdmin | null>(null);
+  const [modoEsqueciSenha, setModoEsqueciSenha] = useState(false);
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginSenha, setLoginSenha] = useState('');
+  const [enviandoAuth, setEnviandoAuth] = useState(false);
+  const [mensagemAuth, setMensagemAuth] = useState<{
+    tipo: 'ok' | 'erro';
+    texto: string;
+  } | null>(null);
+
+  // Dashboard
   const [abaAtiva, setAbaAtiva] = useState<AbaId>('visao-geral');
-  const [secretInput, setSecretInput] = useState('');
-  const [secretAtivo, setSecretAtivo] = useState<string | null>(null);
   const [statusData, setStatusData] = useState<StatusResponse | null>(null);
-  const [erroAuth, setErroAuth] = useState<string | null>(null);
   const [carregandoStatus, setCarregandoStatus] = useState(false);
 
   // Testes
@@ -190,7 +207,7 @@ export function ConfigDashboard() {
   const [removendoId, setRemovendoId] = useState<number | null>(null);
   const [mensagemFila, setMensagemFila] = useState<string | null>(null);
 
-  // Regras editáveis (Grupos de Busca, Cadência & Desconto)
+  // Regras editáveis
   const [gruposEditaveis, setGruposEditaveis] = useState<GrupoBusca[]>([
     {
       id: 'coisas-para-casa',
@@ -217,6 +234,17 @@ export function ConfigDashboard() {
     texto: string;
   } | null>(null);
 
+  // Usuários
+  const [usuarios, setUsuarios] = useState<UsuarioAdmin[]>([]);
+  const [carregandoUsuarios, setCarregandoUsuarios] = useState(false);
+  const [novoUsuarioEmail, setNovoUsuarioEmail] = useState('');
+  const [novoUsuarioSenha, setNovoUsuarioSenha] = useState('');
+  const [criandoUsuario, setCriandoUsuario] = useState(false);
+  const [feedbackUsuario, setFeedbackUsuario] = useState<{
+    tipo: 'ok' | 'erro';
+    texto: string;
+  } | null>(null);
+
   const [copiado, setCopiado] = useState<string | null>(null);
 
   const origin = useSyncExternalStore(
@@ -236,90 +264,83 @@ export function ConfigDashboard() {
     setIntervaloDisparoMinutos(json.regras.intervaloDisparoMinutos);
   }, []);
 
-  const carregarStatus = useCallback(
-    async (secret: string) => {
-      setCarregandoStatus(true);
-      setErroAuth(null);
-
-      try {
-        const res = await fetch('/api/config/status', {
-          headers: { Authorization: `Bearer ${secret}` },
-        });
-
-        if (res.status === 401) {
-          setErroAuth('CRON_SECRET inválido. Verifique o valor configurado na Vercel.');
-          setStatusData(null);
-          setSecretAtivo(null);
-          sessionStorage.removeItem(SESSION_KEY);
-          return;
-        }
-
-        if (!res.ok) {
-          setErroAuth(`Erro ao consultar status (HTTP ${res.status}).`);
-          return;
-        }
-
-        const json = (await res.json()) as StatusResponse;
-        aplicarStatus(json);
-        setSecretAtivo(secret);
-        sessionStorage.setItem(SESSION_KEY, secret);
-      } catch {
-        setErroAuth('Falha de conexão ao consultar /api/config/status.');
-      } finally {
-        setCarregandoStatus(false);
+  const carregarStatus = useCallback(async () => {
+    setCarregandoStatus(true);
+    try {
+      const res = await fetch('/api/config/status', { credentials: 'same-origin' });
+      if (res.status === 401) {
+        setUsuarioLogado(null);
+        setStatusData(null);
+        return;
       }
-    },
-    [aplicarStatus],
-  );
+      if (!res.ok) return;
+      const json = (await res.json()) as StatusResponse;
+      aplicarStatus(json);
+    } finally {
+      setCarregandoStatus(false);
+    }
+  }, [aplicarStatus]);
 
-  const carregarFila = useCallback(
-    async (secret: string, status: 'todos' | StatusDisparo) => {
-      setCarregandoFila(true);
-      setMensagemFila(null);
+  const carregarFila = useCallback(async (status: 'todos' | StatusDisparo) => {
+    setCarregandoFila(true);
+    setMensagemFila(null);
 
-      try {
-        const query = status === 'todos' ? '' : `?status=${status}`;
-        const res = await fetch(`/api/fila${query}`, {
-          headers: { Authorization: `Bearer ${secret}` },
-        });
-        const json = (await res.json()) as { itens?: ItemFila[]; error?: string };
-        if (!res.ok) {
-          setMensagemFila(json.error ?? 'Erro ao carregar fila.');
-          return;
-        }
-        setItensFila(json.itens ?? []);
-      } catch {
-        setMensagemFila('Falha de rede ao buscar itens da fila.');
-      } finally {
-        setCarregandoFila(false);
+    try {
+      const query = status === 'todos' ? '' : `?status=${status}`;
+      const res = await fetch(`/api/fila${query}`, { credentials: 'same-origin' });
+      const json = (await res.json()) as { itens?: ItemFila[]; error?: string };
+      if (!res.ok) {
+        setMensagemFila(json.error ?? 'Erro ao carregar fila.');
+        return;
       }
-    },
-    [],
-  );
+      setItensFila(json.itens ?? []);
+    } catch {
+      setMensagemFila('Falha de rede ao buscar itens da fila.');
+    } finally {
+      setCarregandoFila(false);
+    }
+  }, []);
+
+  const carregarUsuarios = useCallback(async () => {
+    setCarregandoUsuarios(true);
+    try {
+      const res = await fetch('/api/usuarios', { credentials: 'same-origin' });
+      const json = (await res.json()) as { usuarios?: UsuarioAdmin[]; error?: string };
+      if (res.ok && json.usuarios) {
+        setUsuarios(json.usuarios);
+      }
+    } finally {
+      setCarregandoUsuarios(false);
+    }
+  }, []);
 
   useEffect(() => {
-    const saved = sessionStorage.getItem(SESSION_KEY);
-    if (!saved) return;
-
     let cancelled = false;
-    fetch('/api/config/status', {
-      headers: { Authorization: `Bearer ${saved}` },
-    })
+
+    fetch('/api/auth/me', { credentials: 'same-origin' })
       .then(async (res) => {
         if (cancelled) return;
         if (!res.ok) {
-          if (res.status === 401) {
-            sessionStorage.removeItem(SESSION_KEY);
-          }
+          setUsuarioLogado(null);
           return;
         }
-        const json = (await res.json()) as StatusResponse;
-        if (cancelled) return;
-        aplicarStatus(json);
-        setSecretAtivo(saved);
+        const json = (await res.json()) as { user?: UsuarioAdmin };
+        if (cancelled || !json.user) return;
+        setUsuarioLogado(json.user);
+
+        const statusRes = await fetch('/api/config/status', {
+          credentials: 'same-origin',
+        });
+        if (!cancelled && statusRes.ok) {
+          const statusJson = (await statusRes.json()) as StatusResponse;
+          if (!cancelled) aplicarStatus(statusJson);
+        }
       })
       .catch(() => {
-        // Ignora erro na restauração inicial
+        if (!cancelled) setUsuarioLogado(null);
+      })
+      .finally(() => {
+        if (!cancelled) setVerificandoSessao(false);
       });
 
     return () => {
@@ -327,41 +348,112 @@ export function ConfigDashboard() {
     };
   }, [aplicarStatus]);
 
-  function handleDesbloquear(e: React.FormEvent) {
+  async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
-    const limpo = secretInput.trim();
-    if (!limpo) return;
-    void carregarStatus(limpo);
+    setEnviandoAuth(true);
+    setMensagemAuth(null);
+
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ email: loginEmail, password: loginSenha }),
+      });
+
+      const json = (await res.json().catch(() => ({}))) as {
+        user?: UsuarioAdmin;
+        error?: string;
+      };
+
+      if (!res.ok || !json.user) {
+        setMensagemAuth({
+          tipo: 'erro',
+          texto: json.error ?? 'E-mail ou senha inválidos.',
+        });
+        return;
+      }
+
+      setUsuarioLogado(json.user);
+      setLoginSenha('');
+      await carregarStatus();
+    } catch {
+      setMensagemAuth({ tipo: 'erro', texto: 'Falha de rede ao fazer login.' });
+    } finally {
+      setEnviandoAuth(false);
+    }
   }
 
-  function handleBloquear() {
-    sessionStorage.removeItem(SESSION_KEY);
-    setSecretAtivo(null);
-    setSecretInput('');
+  async function handleEsqueciSenha(e: React.FormEvent) {
+    e.preventDefault();
+    setEnviandoAuth(true);
+    setMensagemAuth(null);
+
+    try {
+      const res = await fetch('/api/auth/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: loginEmail }),
+      });
+
+      const json = (await res.json().catch(() => ({}))) as {
+        message?: string;
+        error?: string;
+      };
+
+      if (!res.ok) {
+        setMensagemAuth({
+          tipo: 'erro',
+          texto: json.error ?? 'Erro ao solicitar redefinição.',
+        });
+        return;
+      }
+
+      setMensagemAuth({
+        tipo: 'ok',
+        texto:
+          json.message ??
+          'Se o e-mail estiver cadastrado, enviaremos o link de redefinição.',
+      });
+    } catch {
+      setMensagemAuth({
+        tipo: 'erro',
+        texto: 'Falha de rede ao solicitar redefinição.',
+      });
+    } finally {
+      setEnviandoAuth(false);
+    }
+  }
+
+  async function handleLogout() {
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+    });
+    setUsuarioLogado(null);
     setStatusData(null);
     setResultadoTeste(null);
     setItensFila([]);
-    setErroAuth(null);
+    setUsuarios([]);
+    setMensagemAuth(null);
   }
 
   function handleTrocarAba(novaAba: AbaId) {
     setAbaAtiva(novaAba);
-    if (novaAba === 'fila' && secretAtivo) {
-      void carregarFila(secretAtivo, filtroFila);
+    if (novaAba === 'fila') {
+      void carregarFila(filtroFila);
+    } else if (novaAba === 'usuarios') {
+      void carregarUsuarios();
     }
   }
 
   async function executarRota(rota: string) {
-    if (!secretAtivo) return;
     setExecutandoAcao(rota);
-
     try {
-      const res = await fetch(rota, {
-        headers: { Authorization: `Bearer ${secretAtivo}` },
-      });
+      const res = await fetch(rota, { credentials: 'same-origin' });
       const dados = await res.json().catch(() => ({ erro: 'Resposta não-JSON' }));
       setResultadoTeste({ rota, status: res.status, dados });
-      await carregarStatus(secretAtivo);
+      await carregarStatus();
     } catch (err) {
       setResultadoTeste({
         rota,
@@ -374,14 +466,13 @@ export function ConfigDashboard() {
   }
 
   async function excluirItemFila(id: number) {
-    if (!secretAtivo) return;
     setRemovendoId(id);
     setMensagemFila(null);
 
     try {
       const res = await fetch(`/api/fila?id=${id}`, {
         method: 'DELETE',
-        headers: { Authorization: `Bearer ${secretAtivo}` },
+        credentials: 'same-origin',
       });
       if (!res.ok) {
         const json = (await res.json().catch(() => ({}))) as { error?: string };
@@ -389,31 +480,27 @@ export function ConfigDashboard() {
         return;
       }
       setItensFila((prev) => prev.filter((item) => item.id !== id));
-      await carregarStatus(secretAtivo);
+      await carregarStatus();
     } finally {
       setRemovendoId(null);
     }
   }
 
   async function limparFilaPorStatus(status: StatusDisparo) {
-    if (!secretAtivo) return;
     setCarregandoFila(true);
     setMensagemFila(null);
 
     try {
       const res = await fetch(`/api/fila?status=${status}`, {
         method: 'DELETE',
-        headers: { Authorization: `Bearer ${secretAtivo}` },
+        credentials: 'same-origin',
       });
       if (!res.ok) {
         const json = (await res.json().catch(() => ({}))) as { error?: string };
         setMensagemFila(json.error ?? 'Erro ao limpar fila.');
         return;
       }
-      await Promise.all([
-        carregarFila(secretAtivo, filtroFila),
-        carregarStatus(secretAtivo),
-      ]);
+      await Promise.all([carregarFila(filtroFila), carregarStatus()]);
       setMensagemFila(`Itens com status "${status}" removidos da fila.`);
     } finally {
       setCarregandoFila(false);
@@ -482,17 +569,14 @@ export function ConfigDashboard() {
     .reduce((acc, g) => acc + g.termos.length, 0);
 
   async function salvarRegras() {
-    if (!secretAtivo) return;
     setSalvandoRegras(true);
     setFeedbackRegras(null);
 
     try {
       const res = await fetch('/api/config/regras', {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${secretAtivo}`,
-        },
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({
           gruposBusca: gruposEditaveis,
           descontoMinimoPercentual: descontoMinimo,
@@ -527,9 +611,9 @@ export function ConfigDashboard() {
 
       setFeedbackRegras({
         tipo: 'ok',
-        texto: 'Configurações salvas no Supabase e já ativas para as próximas capturas!',
+        texto: 'Configurações salvas no Supabase e já ativas!',
       });
-      await carregarStatus(secretAtivo);
+      await carregarStatus();
     } catch {
       setFeedbackRegras({
         tipo: 'erro',
@@ -540,6 +624,74 @@ export function ConfigDashboard() {
     }
   }
 
+  async function handleCriarUsuario(e: React.FormEvent) {
+    e.preventDefault();
+    setCriandoUsuario(true);
+    setFeedbackUsuario(null);
+
+    try {
+      const res = await fetch('/api/usuarios', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          email: novoUsuarioEmail,
+          password: novoUsuarioSenha,
+        }),
+      });
+
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        usuario?: UsuarioAdmin;
+      };
+
+      if (!res.ok) {
+        setFeedbackUsuario({
+          tipo: 'erro',
+          texto: json.error ?? 'Erro ao criar usuário.',
+        });
+        return;
+      }
+
+      setNovoUsuarioEmail('');
+      setNovoUsuarioSenha('');
+      setFeedbackUsuario({
+        tipo: 'ok',
+        texto: `Administrador ${json.usuario?.email ?? ''} criado com sucesso!`,
+      });
+      await carregarUsuarios();
+    } catch {
+      setFeedbackUsuario({
+        tipo: 'erro',
+        texto: 'Falha de rede ao criar usuário.',
+      });
+    } finally {
+      setCriandoUsuario(false);
+    }
+  }
+
+  async function handleExcluirUsuario(id: string, email: string) {
+    setFeedbackUsuario(null);
+    const res = await fetch(`/api/usuarios?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      credentials: 'same-origin',
+    });
+    const json = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) {
+      setFeedbackUsuario({
+        tipo: 'erro',
+        texto: json.error ?? 'Erro ao excluir usuário.',
+      });
+      return;
+    }
+
+    setFeedbackUsuario({
+      tipo: 'ok',
+      texto: `Usuário ${email} removido.`,
+    });
+    await carregarUsuarios();
+  }
+
   async function copiarTexto(id: string, texto: string) {
     try {
       await navigator.clipboard.writeText(texto);
@@ -548,6 +700,147 @@ export function ConfigDashboard() {
     } catch {
       // Clipboard indisponível
     }
+  }
+
+  if (verificandoSessao) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-zinc-50 text-sm text-zinc-500">
+        Verificando sessão...
+      </div>
+    );
+  }
+
+  if (!usuarioLogado) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-zinc-50 px-6">
+        <div className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-8 shadow-sm">
+          <div className="flex items-center gap-2.5">
+            <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-900 text-xs font-bold text-white">
+              FW
+            </span>
+            <div>
+              <h1 className="text-lg font-semibold text-zinc-900">Filiados WPP</h1>
+              <p className="text-xs text-zinc-500">
+                {modoEsqueciSenha
+                  ? 'Recuperação de senha administrativa'
+                  : 'Acesso administrativo ao painel'}
+              </p>
+            </div>
+          </div>
+
+          {modoEsqueciSenha ? (
+            <form onSubmit={handleEsqueciSenha} className="mt-6 space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-zinc-800">
+                  E-mail cadastrado
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={loginEmail}
+                  onChange={(e) => setLoginEmail(e.target.value)}
+                  placeholder="seu@email.com"
+                  className="mt-1.5 w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                />
+              </div>
+
+              {mensagemAuth && (
+                <div
+                  className={`rounded-lg px-3 py-2 text-xs font-medium ${
+                    mensagemAuth.tipo === 'ok'
+                      ? 'bg-emerald-50 text-emerald-800'
+                      : 'bg-red-50 text-red-700'
+                  }`}
+                >
+                  {mensagemAuth.texto}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={enviandoAuth}
+                className="w-full rounded-lg bg-zinc-900 py-2.5 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
+              >
+                {enviandoAuth ? 'Enviando...' : 'Enviar Link de Redefinição'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setModoEsqueciSenha(false);
+                  setMensagemAuth(null);
+                }}
+                className="w-full text-center text-xs font-medium text-zinc-600 hover:text-zinc-900"
+              >
+                Voltar para o login
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleLogin} className="mt-6 space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-zinc-800">
+                  E-mail
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={loginEmail}
+                  onChange={(e) => setLoginEmail(e.target.value)}
+                  placeholder="admin@seudominio.com"
+                  className="mt-1.5 w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between">
+                  <label className="block text-sm font-medium text-zinc-800">
+                    Senha
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModoEsqueciSenha(true);
+                      setMensagemAuth(null);
+                    }}
+                    className="text-xs font-medium text-zinc-600 hover:text-zinc-900"
+                  >
+                    Esqueci minha senha
+                  </button>
+                </div>
+                <input
+                  type="password"
+                  required
+                  value={loginSenha}
+                  onChange={(e) => setLoginSenha(e.target.value)}
+                  placeholder="••••••••"
+                  className="mt-1.5 w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                />
+              </div>
+
+              {mensagemAuth && (
+                <div
+                  className={`rounded-lg px-3 py-2 text-xs font-medium ${
+                    mensagemAuth.tipo === 'ok'
+                      ? 'bg-emerald-50 text-emerald-800'
+                      : 'bg-red-50 text-red-700'
+                  }`}
+                >
+                  {mensagemAuth.texto}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={enviandoAuth}
+                className="w-full rounded-lg bg-zinc-900 py-2.5 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
+              >
+                {enviandoAuth ? 'Entrando...' : 'Entrar'}
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -565,50 +858,27 @@ export function ConfigDashboard() {
               </h1>
             </div>
             <p className="mt-1 text-xs text-zinc-500">
-              Gerencie buscas, percentual de desconto, fila de disparos, conexões e cron.
+              Conectado como <strong className="text-zinc-700">{usuarioLogado.email}</strong> (Admin)
             </p>
           </div>
 
-          {secretAtivo ? (
-            <div className="flex items-center gap-2.5">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700">
-                <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                Desbloqueado
-              </span>
-              <button
-                type="button"
-                onClick={() => void carregarStatus(secretAtivo)}
-                disabled={carregandoStatus}
-                className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50 disabled:opacity-50"
-              >
-                {carregandoStatus ? 'Atualizando...' : 'Atualizar'}
-              </button>
-              <button
-                type="button"
-                onClick={handleBloquear}
-                className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-600 transition hover:bg-zinc-50"
-              >
-                Sair
-              </button>
-            </div>
-          ) : (
-            <form onSubmit={handleDesbloquear} className="flex items-center gap-2">
-              <input
-                type="password"
-                value={secretInput}
-                onChange={(e) => setSecretInput(e.target.value)}
-                placeholder="Digite seu CRON_SECRET"
-                className="w-48 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={carregandoStatus || !secretInput.trim()}
-                className="rounded-lg bg-zinc-900 px-3.5 py-1.5 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:opacity-50"
-              >
-                {carregandoStatus ? 'Validando...' : 'Desbloquear'}
-              </button>
-            </form>
-          )}
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => void carregarStatus()}
+              disabled={carregandoStatus}
+              className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50 disabled:opacity-50"
+            >
+              {carregandoStatus ? 'Atualizando...' : 'Atualizar'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-600 transition hover:bg-zinc-50"
+            >
+              Sair
+            </button>
+          </div>
         </div>
 
         {/* Navegação por Abas */}
@@ -638,19 +908,13 @@ export function ConfigDashboard() {
             })}
           </nav>
         </div>
-
-        {erroAuth && (
-          <div className="border-t border-red-100 bg-red-50 px-6 py-2.5 text-center text-xs font-medium text-red-700">
-            {erroAuth}
-          </div>
-        )}
       </header>
 
       <main className="mx-auto max-w-5xl px-6 py-8">
         {/* ABA 1: VISÃO GERAL & TESTES */}
         {abaAtiva === 'visao-geral' && (
           <div className="space-y-6">
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
               <div className="rounded-xl border border-zinc-200 bg-white p-4">
                 <p className="text-xs text-zinc-500">Banco Supabase</p>
                 <p className="mt-1 text-base font-semibold text-zinc-900">
@@ -681,7 +945,7 @@ export function ConfigDashboard() {
               </div>
               <div className="rounded-xl border border-zinc-200 bg-white p-4">
                 <p className="text-xs text-zinc-500">Última Captura</p>
-                <p className="mt-1 text-sm font-semibold text-zinc-900">
+                <p className="mt-1 text-xs font-semibold text-zinc-900">
                   {statusData?.metricas.ultimaCapturaEm
                     ? new Date(statusData.metricas.ultimaCapturaEm).toLocaleString('pt-BR')
                     : '—'}
@@ -689,7 +953,7 @@ export function ConfigDashboard() {
               </div>
               <div className="rounded-xl border border-zinc-200 bg-white p-4">
                 <p className="text-xs text-zinc-500">Último Envio</p>
-                <p className="mt-1 text-sm font-semibold text-zinc-900">
+                <p className="mt-1 text-xs font-semibold text-zinc-900">
                   {statusData?.metricas.ultimoEnvioEm
                     ? new Date(statusData.metricas.ultimoEnvioEm).toLocaleString('pt-BR')
                     : '—'}
@@ -702,15 +966,15 @@ export function ConfigDashboard() {
                 Testes Manuais (1 Clique)
               </h2>
               <p className="mt-1 text-sm text-zinc-500">
-                Valide cada etapa manualmente sem esperar o cron-job.org. Requer painel desbloqueado.
+                Valide cada etapa manualmente sem esperar o cron-job.org.
               </p>
 
               <div className="mt-4 flex flex-wrap items-center gap-3">
                 <button
                   type="button"
-                  disabled={!secretAtivo || executandoAcao !== null}
+                  disabled={executandoAcao !== null}
                   onClick={() => void executarRota('/api/health')}
-                  className="rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50 disabled:opacity-50"
                 >
                   {executandoAcao === '/api/health' ? 'Testando...' : 'Testar Saúde'}
                 </button>
@@ -725,13 +989,13 @@ export function ConfigDashboard() {
                   />
                   <button
                     type="button"
-                    disabled={!secretAtivo || executandoAcao !== null}
+                    disabled={executandoAcao !== null}
                     onClick={() =>
                       void executarRota(
                         `/api/test-captura?termo=${encodeURIComponent(termoTeste.trim() || 'fone')}`,
                       )
                     }
-                    className="border-l border-zinc-200 bg-zinc-50 px-3.5 py-2 text-sm font-medium text-zinc-700 transition hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="border-l border-zinc-200 bg-zinc-50 px-3.5 py-2 text-sm font-medium text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-50"
                   >
                     {executandoAcao?.startsWith('/api/test-captura')
                       ? 'Buscando...'
@@ -741,9 +1005,9 @@ export function ConfigDashboard() {
 
                 <button
                   type="button"
-                  disabled={!secretAtivo || executandoAcao !== null}
+                  disabled={executandoAcao !== null}
                   onClick={() => void executarRota('/api/cron/capturar')}
-                  className="rounded-lg bg-zinc-900 px-3.5 py-2 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="rounded-lg bg-zinc-900 px-3.5 py-2 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:opacity-50"
                 >
                   {executandoAcao === '/api/cron/capturar'
                     ? 'Capturando...'
@@ -752,9 +1016,9 @@ export function ConfigDashboard() {
 
                 <button
                   type="button"
-                  disabled={!secretAtivo || executandoAcao !== null}
+                  disabled={executandoAcao !== null}
                   onClick={() => void executarRota('/api/cron/disparar?manual=1')}
-                  className="rounded-lg bg-emerald-600 px-3.5 py-2 text-sm font-medium text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="rounded-lg bg-emerald-600 px-3.5 py-2 text-sm font-medium text-white transition hover:bg-emerald-700 disabled:opacity-50"
                 >
                   {executandoAcao?.startsWith('/api/cron/disparar')
                     ? 'Disparando...'
@@ -803,16 +1067,15 @@ export function ConfigDashboard() {
                   <button
                     key={st}
                     type="button"
-                    disabled={!secretAtivo}
                     onClick={() => {
                       setFiltroFila(st);
-                      if (secretAtivo) void carregarFila(secretAtivo, st);
+                      void carregarFila(st);
                     }}
                     className={`rounded-lg px-3 py-1.5 text-xs font-medium capitalize transition ${
                       filtroFila === st
                         ? 'bg-zinc-900 text-white'
                         : 'border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
-                    } disabled:opacity-50`}
+                    }`}
                   >
                     {st}
                   </button>
@@ -820,117 +1083,109 @@ export function ConfigDashboard() {
               </div>
             </div>
 
-            {!secretAtivo ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => void carregarFila(filtroFila)}
+                disabled={carregandoFila}
+                className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+              >
+                {carregandoFila ? 'Carregando...' : 'Recarregar Lista'}
+              </button>
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void limparFilaPorStatus('pendente')}
+                  disabled={carregandoFila}
+                  className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                >
+                  Limpar pendentes
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void limparFilaPorStatus('enviado')}
+                  disabled={carregandoFila}
+                  className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+                >
+                  Limpar enviados
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void limparFilaPorStatus('erro')}
+                  disabled={carregandoFila}
+                  className="rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100 disabled:opacity-50"
+                >
+                  Limpar erros
+                </button>
+              </div>
+            </div>
+
+            {mensagemFila && (
+              <div className="rounded-lg border border-zinc-200 bg-white px-4 py-2.5 text-xs font-medium text-zinc-700">
+                {mensagemFila}
+              </div>
+            )}
+
+            {itensFila.length === 0 ? (
               <div className="rounded-xl border border-zinc-200 bg-white p-8 text-center text-sm text-zinc-500">
-                Desbloqueie o painel com seu <code className="font-mono">CRON_SECRET</code> no topo para visualizar e excluir itens da fila.
+                Nenhum item encontrado na fila para o filtro &ldquo;{filtroFila}&rdquo;.
               </div>
             ) : (
-              <>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void carregarFila(secretAtivo, filtroFila)}
-                    disabled={carregandoFila}
-                    className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+              <div className="space-y-3">
+                {itensFila.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex flex-col justify-between gap-4 rounded-xl border border-zinc-200 bg-white p-4 sm:flex-row sm:items-start"
                   >
-                    {carregandoFila ? 'Carregando...' : 'Recarregar Lista'}
-                  </button>
-
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void limparFilaPorStatus('pendente')}
-                      disabled={carregandoFila}
-                      className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50"
-                    >
-                      Limpar pendentes
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void limparFilaPorStatus('enviado')}
-                      disabled={carregandoFila}
-                      className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
-                    >
-                      Limpar enviados
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void limparFilaPorStatus('erro')}
-                      disabled={carregandoFila}
-                      className="rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100 disabled:opacity-50"
-                    >
-                      Limpar erros
-                    </button>
-                  </div>
-                </div>
-
-                {mensagemFila && (
-                  <div className="rounded-lg border border-zinc-200 bg-white px-4 py-2.5 text-xs font-medium text-zinc-700">
-                    {mensagemFila}
-                  </div>
-                )}
-
-                {itensFila.length === 0 ? (
-                  <div className="rounded-xl border border-zinc-200 bg-white p-8 text-center text-sm text-zinc-500">
-                    Nenhum item encontrado na fila para o filtro &ldquo;{filtroFila}&rdquo;.
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {itensFila.map((item) => (
-                      <div
-                        key={item.id}
-                        className="flex flex-col justify-between gap-4 rounded-xl border border-zinc-200 bg-white p-4 sm:flex-row sm:items-start"
-                      >
-                        <div className="min-w-0 flex-1 space-y-1.5">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono text-xs text-zinc-400">#{item.id}</span>
-                            <BadgeStatusFila status={item.status} />
-                            {item.historico_ofertas?.marketplace && (
-                              <span className="rounded bg-zinc-100 px-2 py-0.5 text-xs font-medium uppercase text-zinc-700">
-                                {item.historico_ofertas.marketplace}
-                              </span>
-                            )}
-                            <span className="text-xs text-zinc-400">
-                              Tentativas: {item.tentativas} · Criado em{' '}
-                              {new Date(item.criado_em).toLocaleString('pt-BR')}
-                            </span>
-                          </div>
-
-                          {item.historico_ofertas?.titulo && (
-                            <p className="text-sm font-semibold text-zinc-900">
-                              {item.historico_ofertas.titulo}
-                            </p>
-                          )}
-
-                          <p className="whitespace-pre-line rounded-lg bg-zinc-50 p-2.5 text-xs text-zinc-600">
-                            {item.mensagem_formatada}
-                          </p>
-
-                          {item.erro_log && (
-                            <p className="text-xs font-medium text-red-600">
-                              Erro: {item.erro_log}
-                            </p>
-                          )}
-                        </div>
-
-                        <button
-                          type="button"
-                          disabled={removendoId === item.id}
-                          onClick={() => void excluirItemFila(item.id)}
-                          className="shrink-0 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700 transition hover:bg-red-100 disabled:opacity-50"
-                        >
-                          {removendoId === item.id ? 'Excluindo...' : 'Excluir'}
-                        </button>
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs text-zinc-400">#{item.id}</span>
+                        <BadgeStatusFila status={item.status} />
+                        {item.historico_ofertas?.marketplace && (
+                          <span className="rounded bg-zinc-100 px-2 py-0.5 text-xs font-medium uppercase text-zinc-700">
+                            {item.historico_ofertas.marketplace}
+                          </span>
+                        )}
+                        <span className="text-xs text-zinc-400">
+                          Tentativas: {item.tentativas} · Criado em{' '}
+                          {new Date(item.criado_em).toLocaleString('pt-BR')}
+                        </span>
                       </div>
-                    ))}
+
+                      {item.historico_ofertas?.titulo && (
+                        <p className="text-sm font-semibold text-zinc-900">
+                          {item.historico_ofertas.titulo}
+                        </p>
+                      )}
+
+                      <p className="whitespace-pre-line rounded-lg bg-zinc-50 p-2.5 text-xs text-zinc-600">
+                        {item.mensagem_formatada}
+                      </p>
+
+                      {item.erro_log && (
+                        <p className="text-xs font-medium text-red-600">
+                          Erro: {item.erro_log}
+                        </p>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={removendoId === item.id}
+                      onClick={() => void excluirItemFila(item.id)}
+                      className="shrink-0 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700 transition hover:bg-red-100 disabled:opacity-50"
+                    >
+                      {removendoId === item.id ? 'Excluindo...' : 'Excluir'}
+                    </button>
                   </div>
-                )}
-              </>
+                ))}
+              </div>
             )}
           </div>
         )}
 
-        {/* ABA: CADÊNCIA DE ENVIOS */}
+        {/* ABA 3: CADÊNCIA DE ENVIOS */}
         {abaAtiva === 'cadencia' && (
           <div className="rounded-xl border border-zinc-200 bg-white p-6 space-y-6">
             <div>
@@ -997,26 +1252,17 @@ export function ConfigDashboard() {
                 </strong>
                 .
               </p>
-              <p>
-                Importante: o disparo automático depende do Job 2 ativo e habilitado no{' '}
-                <strong>cron-job.org</strong> apontando para <code className="font-mono">/api/cron/disparar</code>.
-              </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-3 border-t border-zinc-100 pt-4">
               <button
                 type="button"
-                disabled={!secretAtivo || salvandoRegras}
+                disabled={salvandoRegras}
                 onClick={() => void salvarRegras()}
-                className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:opacity-50"
               >
                 {salvandoRegras ? 'Salvando...' : 'Salvar Cadência de Envios'}
               </button>
-              {!secretAtivo && (
-                <span className="text-xs text-zinc-500">
-                  Desbloqueie com seu CRON_SECRET no topo para salvar.
-                </span>
-              )}
             </div>
 
             {feedbackRegras && (
@@ -1033,7 +1279,7 @@ export function ConfigDashboard() {
           </div>
         )}
 
-        {/* ABA 3: CONFIGURAÇÕES DE BUSCA (GRUPOS TEMÁTICOS) */}
+        {/* ABA 4: GRUPOS DE BUSCA */}
         {abaAtiva === 'busca' && (
           <div className="space-y-6">
             <div className="rounded-xl border border-zinc-200 bg-white p-6 space-y-5">
@@ -1198,17 +1444,12 @@ export function ConfigDashboard() {
               <div className="flex flex-wrap items-center gap-3 border-t border-zinc-100 pt-4">
                 <button
                   type="button"
-                  disabled={!secretAtivo || salvandoRegras || totalTermosAtivos === 0}
+                  disabled={salvandoRegras || totalTermosAtivos === 0}
                   onClick={() => void salvarRegras()}
-                  className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:opacity-50"
                 >
                   {salvandoRegras ? 'Salvando...' : 'Salvar Grupos de Busca'}
                 </button>
-                {!secretAtivo && (
-                  <span className="text-xs text-zinc-500">
-                    Desbloqueie com seu CRON_SECRET no topo para salvar.
-                  </span>
-                )}
               </div>
 
               {feedbackRegras && (
@@ -1226,7 +1467,7 @@ export function ConfigDashboard() {
           </div>
         )}
 
-        {/* ABA 4: CONFIGURAÇÕES DE % DE DESCONTO */}
+        {/* ABA 5: % DE DESCONTO */}
         {abaAtiva === 'desconto' && (
           <div className="rounded-xl border border-zinc-200 bg-white p-6 space-y-6">
             <div>
@@ -1284,17 +1525,12 @@ export function ConfigDashboard() {
             <div className="flex flex-wrap items-center gap-3 border-t border-zinc-100 pt-4">
               <button
                 type="button"
-                disabled={!secretAtivo || salvandoRegras}
+                disabled={salvandoRegras}
                 onClick={() => void salvarRegras()}
-                className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:opacity-50"
               >
                 {salvandoRegras ? 'Salvando...' : 'Salvar % de Desconto'}
               </button>
-              {!secretAtivo && (
-                <span className="text-xs text-zinc-500">
-                  Desbloqueie com seu CRON_SECRET no topo para salvar.
-                </span>
-              )}
             </div>
 
             {feedbackRegras && (
@@ -1311,7 +1547,7 @@ export function ConfigDashboard() {
           </div>
         )}
 
-        {/* ABA 5: CONEXÕES */}
+        {/* ABA 6: CONEXÕES */}
         {abaAtiva === 'conexoes' && (
           <div className="space-y-4">
             <div className="rounded-xl border border-zinc-200 bg-white p-5">
@@ -1332,10 +1568,7 @@ export function ConfigDashboard() {
                   <div>
                     <div className="flex items-start justify-between gap-2">
                       <h3 className="text-sm font-semibold text-zinc-900">{item.nome}</h3>
-                      <BadgeStatus
-                        ativo={statusData?.integracoes[item.chave]}
-                        carregado={Boolean(statusData)}
-                      />
+                      <BadgeStatus ativo={Boolean(statusData?.integracoes[item.chave])} />
                     </div>
                     <p className="mt-1.5 text-sm text-zinc-600">{item.descricao}</p>
 
@@ -1360,7 +1593,7 @@ export function ConfigDashboard() {
           </div>
         )}
 
-        {/* ABA 6: AGENDAMENTO (CRON) */}
+        {/* ABA 7: AGENDAMENTO (CRON) */}
         {abaAtiva === 'cron' && (
           <div className="rounded-xl border border-zinc-200 bg-white p-6 space-y-4">
             <div>
@@ -1399,7 +1632,7 @@ export function ConfigDashboard() {
               <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
-                    Job 2 · A cada 2–5 min
+                    Job 2 · A cada 1–2 min
                   </span>
                   <button
                     type="button"
@@ -1413,6 +1646,132 @@ export function ConfigDashboard() {
                 <code className="mt-2 block break-all rounded bg-white p-2 font-mono text-xs text-zinc-700 ring-1 ring-zinc-200">
                   {origin}/api/cron/disparar
                 </code>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ABA 8: USUÁRIOS (TODOS SÃO ADMIN) */}
+        {abaAtiva === 'usuarios' && (
+          <div className="space-y-6">
+            <div className="rounded-xl border border-zinc-200 bg-white p-6">
+              <h2 className="text-base font-semibold text-zinc-900">
+                Novo Usuário Administrador
+              </h2>
+              <p className="mt-1 text-sm text-zinc-500">
+                Todo usuário cadastrado tem acesso completo ao painel (Admin).
+              </p>
+
+              <form
+                onSubmit={handleCriarUsuario}
+                className="mt-4 flex flex-wrap items-end gap-3"
+              >
+                <div>
+                  <label className="block text-xs font-medium text-zinc-700">
+                    E-mail
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={novoUsuarioEmail}
+                    onChange={(e) => setNovoUsuarioEmail(e.target.value)}
+                    placeholder="novo@admin.com"
+                    className="mt-1 w-64 rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-zinc-700">
+                    Senha (mín. 6 caracteres)
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={novoUsuarioSenha}
+                    onChange={(e) => setNovoUsuarioSenha(e.target.value)}
+                    placeholder="••••••••"
+                    className="mt-1 w-52 rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={criandoUsuario}
+                  className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
+                >
+                  {criandoUsuario ? 'Criando...' : 'Criar Usuário'}
+                </button>
+              </form>
+
+              {feedbackUsuario && (
+                <div
+                  className={`mt-4 rounded-lg px-4 py-2.5 text-xs font-medium ${
+                    feedbackUsuario.tipo === 'ok'
+                      ? 'bg-emerald-50 text-emerald-800'
+                      : 'bg-red-50 text-red-700'
+                  }`}
+                >
+                  {feedbackUsuario.texto}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-zinc-200 bg-white p-6">
+              <div className="mb-4 flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-zinc-900">
+                  Usuários Cadastrados ({usuarios.length})
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => void carregarUsuarios()}
+                  disabled={carregandoUsuarios}
+                  className="rounded-lg border border-zinc-200 px-3 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+                >
+                  {carregandoUsuarios ? 'Atualizando...' : 'Atualizar'}
+                </button>
+              </div>
+
+              <div className="divide-y divide-zinc-100">
+                {usuarios.map((u) => {
+                  const ehVoce = u.id === usuarioLogado.id;
+                  return (
+                    <div
+                      key={u.id}
+                      className="flex items-center justify-between py-3 text-sm"
+                    >
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-medium text-zinc-900">{u.email}</span>
+                          <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-700">
+                            Admin
+                          </span>
+                          {ehVoce && (
+                            <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                              Você
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-zinc-400">
+                          Último login:{' '}
+                          {u.ultimoLoginEm
+                            ? new Date(u.ultimoLoginEm).toLocaleString('pt-BR')
+                            : 'Nunca'}
+                        </p>
+                      </div>
+
+                      {!ehVoce && (
+                        <button
+                          type="button"
+                          onClick={() => void handleExcluirUsuario(u.id, u.email)}
+                          className="rounded-lg border border-red-200 bg-red-50 px-3 py-1 text-xs font-medium text-red-700 hover:bg-red-100"
+                        >
+                          Remover
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { isCronAuthorized } from '@/lib/auth';
+import { isAdminOrCronAuthorized } from '@/lib/auth';
 import { supabaseAdmin } from '@/lib/supabase';
 import type { StatusDisparo } from '@/types/ofertas';
 
@@ -10,7 +10,7 @@ function isStatusValido(valor: string | null): valor is StatusDisparo {
 }
 
 export async function GET(request: Request) {
-  if (!isCronAuthorized(request.headers.get('authorization'))) {
+  if (!(await isAdminOrCronAuthorized(request))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
@@ -44,7 +44,7 @@ export async function GET(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  if (!isCronAuthorized(request.headers.get('authorization'))) {
+  if (!(await isAdminOrCronAuthorized(request))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
