@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server';
-import { selecionarTermosDoCiclo } from '@/config/buscas';
 import { isCronAuthorized } from '@/lib/auth';
+import {
+  obterConfiguracoesAtivas,
+  selecionarTermosRotativos,
+} from '@/lib/configuracoes';
 import { capturarTodasOfertas } from '@/services/marketplaces';
 
 export async function GET(request: Request) {
@@ -8,11 +11,14 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
+  const config = await obterConfiguracoesAtivas();
   const { searchParams } = new URL(request.url);
   const termoParam = searchParams.get('termo')?.trim();
-  const termos = termoParam ? [termoParam] : selecionarTermosDoCiclo(1);
+  const termos = termoParam
+    ? [termoParam]
+    : selecionarTermosRotativos(config.termosBusca, 1);
 
-  const ofertas = await capturarTodasOfertas(termos);
+  const ofertas = await capturarTodasOfertas(termos, config.descontoMinimoPercentual);
 
   const porMarketplace = {
     mercadolivre: 0,

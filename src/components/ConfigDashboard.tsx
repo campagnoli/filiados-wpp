@@ -1,6 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import type { StatusDisparo } from '@/types/ofertas';
+
+type AbaId = 'visao-geral' | 'fila' | 'busca' | 'desconto' | 'conexoes' | 'cron';
 
 interface StatusResponse {
   integracoes: {
@@ -21,7 +24,27 @@ interface StatusResponse {
   regras: {
     descontoMinimoPercentual: number;
     termosBusca: string[];
+    termosPorCiclo: number;
+    origem: 'supabase' | 'padrao';
   };
+}
+
+interface ItemFila {
+  id: number;
+  oferta_id: number;
+  mensagem_formatada: string;
+  imagem_url: string | null;
+  status: StatusDisparo;
+  tentativas: number;
+  erro_log: string | null;
+  criado_em: string;
+  enviado_em: string | null;
+  historico_ofertas?: {
+    titulo?: string;
+    marketplace?: string;
+    ultimo_preco?: number;
+    percentual_desconto?: number;
+  } | null;
 }
 
 interface ResultadoTeste {
@@ -32,18 +55,29 @@ interface ResultadoTeste {
 
 const SESSION_KEY = 'filiados_wpp_cron_secret';
 
+const ABAS: Array<{ id: AbaId; label: string }> = [
+  { id: 'visao-geral', label: 'Visão Geral & Testes' },
+  { id: 'fila', label: 'Fila de Disparos' },
+  { id: 'busca', label: 'Busca' },
+  { id: 'desconto', label: '% de Desconto' },
+  { id: 'conexoes', label: 'Conexões' },
+  { id: 'cron', label: 'Agendamento (Cron)' },
+];
+
 const INTEGRACOES_GUIA = [
   {
     chave: 'supabase' as const,
     nome: 'Supabase (Banco de Dados)',
-    descricao: 'Armazena o histórico de preços para evitar ofertas repetidas e gerencia a fila de envios.',
+    descricao:
+      'Armazena o histórico de preços para evitar ofertas repetidas e gerencia a fila de envios.',
     variaveis: ['NEXT_PUBLIC_SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'],
     dica: 'Use a Project URL limpa (ex.: https://xxxx.supabase.co) sem /dashboard ou caminhos extras.',
   },
   {
     chave: 'whatsapp' as const,
     nome: 'WhatsApp (Evolution API)',
-    descricao: 'Envia as ofertas formatadas com imagem e fallback automático para texto no grupo alvo.',
+    descricao:
+      'Envia as ofertas formatadas com imagem e fallback automático para texto no grupo alvo.',
     variaveis: [
       'EVOLUTION_API_URL',
       'EVOLUTION_API_KEY',
@@ -55,21 +89,24 @@ const INTEGRACOES_GUIA = [
   {
     chave: 'shopee' as const,
     nome: 'Shopee Afiliados (Open API)',
-    descricao: 'Busca produtos em oferta via GraphQL oficial com assinatura SHA256 e link rastreado.',
+    descricao:
+      'Busca produtos em oferta via GraphQL oficial com assinatura SHA256 e link rastreado.',
     variaveis: ['SHOPEE_APP_ID', 'SHOPEE_APP_SECRET'],
     dica: 'Já retorna o offerLink pronto com seu ID de afiliado.',
   },
   {
     chave: 'mercadolivre' as const,
     nome: 'Mercado Livre Afiliados',
-    descricao: 'Captura ofertas públicas com desconto real e anexa seus parâmetros de afiliado na URL.',
+    descricao:
+      'Captura ofertas públicas com desconto real e anexa seus parâmetros de afiliado na URL.',
     variaveis: ['ML_AFFILIATE_TAG', 'ML_AFFILIATE_TOOL'],
     dica: 'Se as variáveis ficarem vazias, o conector ainda funciona e retorna a URL limpa.',
   },
   {
     chave: 'amazon' as const,
     nome: 'Amazon PA-API 5.0',
-    descricao: 'Consulta itens com preço promocional (SavingBasis) usando assinatura AWS SigV4.',
+    descricao:
+      'Consulta itens com preço promocional (SavingBasis) usando assinatura AWS SigV4.',
     variaveis: ['AMAZON_PARTNER_TAG', 'AMAZON_ACCESS_KEY', 'AMAZON_SECRET_KEY'],
     dica: 'Requer conta ativa no Programa de Associados com acesso à PA-API 5.0.',
   },
@@ -104,16 +141,68 @@ function BadgeStatus({ ativo, carregado }: { ativo?: boolean; carregado: boolean
   );
 }
 
+function BadgeStatusFila({ status }: { status: StatusDisparo }) {
+  if (status === 'enviado') {
+    return (
+      <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
+        Enviado
+      </span>
+    );
+  }
+  if (status === 'erro') {
+    return (
+      <span className="rounded-full bg-red-50 px-2.5 py-0.5 text-xs font-medium text-red-700 ring-1 ring-inset ring-red-600/20">
+        Erro
+      </span>
+    );
+  }
+  return (
+    <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-700 ring-1 ring-inset ring-amber-600/20">
+      Pendente
+    </span>
+  );
+}
+
 export function ConfigDashboard() {
+  const [abaAtiva, setAbaAtiva] = useState<AbaId>('visao-geral');
   const [secretInput, setSecretInput] = useState('');
   const [secretAtivo, setSecretAtivo] = useState<string | null>(null);
   const [statusData, setStatusData] = useState<StatusResponse | null>(null);
   const [erroAuth, setErroAuth] = useState<string | null>(null);
   const [carregandoStatus, setCarregandoStatus] = useState(false);
 
+  // Testes
   const [termoTeste, setTermoTeste] = useState('fone bluetooth');
   const [executandoAcao, setExecutandoAcao] = useState<string | null>(null);
   const [resultadoTeste, setResultadoTeste] = useState<ResultadoTeste | null>(null);
+
+  // Fila
+  const [filtroFila, setFiltroFila] = useState<'todos' | StatusDisparo>('pendente');
+  const [itensFila, setItensFila] = useState<ItemFila[]>([]);
+  const [carregandoFila, setCarregandoFila] = useState(false);
+  const [removendoId, setRemovendoId] = useState<number | null>(null);
+  const [mensagemFila, setMensagemFila] = useState<string | null>(null);
+
+  // Regras editáveis (Busca & Desconto)
+  const [termosEditaveis, setTermosEditaveis] = useState<string[]>([
+    'smart tv',
+    'fone bluetooth',
+    'air fryer',
+    'ssd',
+    'aspirador robo',
+    'notebook',
+    'monitor gamer',
+    'cafeteira expresso',
+  ]);
+  const [novoTermo, setNovoTermo] = useState('');
+  const [termosPorCiclo, setTermosPorCiclo] = useState(2);
+  const [descontoMinimo, setDescontoMinimo] = useState(15);
+  const [salvandoRegras, setSalvandoRegras] = useState(false);
+  const [feedbackRegras, setFeedbackRegras] = useState<{
+    tipo: 'ok' | 'erro';
+    texto: string;
+  } | null>(null);
+
   const [copiado, setCopiado] = useState<string | null>(null);
 
   const origin = useSyncExternalStore(
@@ -122,38 +211,73 @@ export function ConfigDashboard() {
     () => 'https://seu-projeto.vercel.app',
   );
 
-  const carregarStatus = useCallback(async (secret: string) => {
-    setCarregandoStatus(true);
-    setErroAuth(null);
-
-    try {
-      const res = await fetch('/api/config/status', {
-        headers: { Authorization: `Bearer ${secret}` },
-      });
-
-      if (res.status === 401) {
-        setErroAuth('CRON_SECRET inválido. Verifique o valor configurado na Vercel.');
-        setStatusData(null);
-        setSecretAtivo(null);
-        sessionStorage.removeItem(SESSION_KEY);
-        return;
-      }
-
-      if (!res.ok) {
-        setErroAuth(`Erro ao consultar status (HTTP ${res.status}).`);
-        return;
-      }
-
-      const json = (await res.json()) as StatusResponse;
-      setStatusData(json);
-      setSecretAtivo(secret);
-      sessionStorage.setItem(SESSION_KEY, secret);
-    } catch {
-      setErroAuth('Falha de conexão ao consultar /api/config/status.');
-    } finally {
-      setCarregandoStatus(false);
-    }
+  const aplicarStatus = useCallback((json: StatusResponse) => {
+    setStatusData(json);
+    setTermosEditaveis(json.regras.termosBusca);
+    setTermosPorCiclo(json.regras.termosPorCiclo);
+    setDescontoMinimo(json.regras.descontoMinimoPercentual);
   }, []);
+
+  const carregarStatus = useCallback(
+    async (secret: string) => {
+      setCarregandoStatus(true);
+      setErroAuth(null);
+
+      try {
+        const res = await fetch('/api/config/status', {
+          headers: { Authorization: `Bearer ${secret}` },
+        });
+
+        if (res.status === 401) {
+          setErroAuth('CRON_SECRET inválido. Verifique o valor configurado na Vercel.');
+          setStatusData(null);
+          setSecretAtivo(null);
+          sessionStorage.removeItem(SESSION_KEY);
+          return;
+        }
+
+        if (!res.ok) {
+          setErroAuth(`Erro ao consultar status (HTTP ${res.status}).`);
+          return;
+        }
+
+        const json = (await res.json()) as StatusResponse;
+        aplicarStatus(json);
+        setSecretAtivo(secret);
+        sessionStorage.setItem(SESSION_KEY, secret);
+      } catch {
+        setErroAuth('Falha de conexão ao consultar /api/config/status.');
+      } finally {
+        setCarregandoStatus(false);
+      }
+    },
+    [aplicarStatus],
+  );
+
+  const carregarFila = useCallback(
+    async (secret: string, status: 'todos' | StatusDisparo) => {
+      setCarregandoFila(true);
+      setMensagemFila(null);
+
+      try {
+        const query = status === 'todos' ? '' : `?status=${status}`;
+        const res = await fetch(`/api/fila${query}`, {
+          headers: { Authorization: `Bearer ${secret}` },
+        });
+        const json = (await res.json()) as { itens?: ItemFila[]; error?: string };
+        if (!res.ok) {
+          setMensagemFila(json.error ?? 'Erro ao carregar fila.');
+          return;
+        }
+        setItensFila(json.itens ?? []);
+      } catch {
+        setMensagemFila('Falha de rede ao buscar itens da fila.');
+      } finally {
+        setCarregandoFila(false);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     const saved = sessionStorage.getItem(SESSION_KEY);
@@ -173,17 +297,17 @@ export function ConfigDashboard() {
         }
         const json = (await res.json()) as StatusResponse;
         if (cancelled) return;
-        setStatusData(json);
+        aplicarStatus(json);
         setSecretAtivo(saved);
       })
       .catch(() => {
-        // Ignora erro silenciosamente na restauração de sessão
+        // Ignora erro na restauração inicial
       });
 
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [aplicarStatus]);
 
   function handleDesbloquear(e: React.FormEvent) {
     e.preventDefault();
@@ -198,7 +322,15 @@ export function ConfigDashboard() {
     setSecretInput('');
     setStatusData(null);
     setResultadoTeste(null);
+    setItensFila([]);
     setErroAuth(null);
+  }
+
+  function handleTrocarAba(novaAba: AbaId) {
+    setAbaAtiva(novaAba);
+    if (novaAba === 'fila' && secretAtivo) {
+      void carregarFila(secretAtivo, filtroFila);
+    }
   }
 
   async function executarRota(rota: string) {
@@ -223,52 +355,153 @@ export function ConfigDashboard() {
     }
   }
 
+  async function excluirItemFila(id: number) {
+    if (!secretAtivo) return;
+    setRemovendoId(id);
+    setMensagemFila(null);
+
+    try {
+      const res = await fetch(`/api/fila?id=${id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${secretAtivo}` },
+      });
+      if (!res.ok) {
+        const json = (await res.json().catch(() => ({}))) as { error?: string };
+        setMensagemFila(json.error ?? 'Erro ao excluir item.');
+        return;
+      }
+      setItensFila((prev) => prev.filter((item) => item.id !== id));
+      await carregarStatus(secretAtivo);
+    } finally {
+      setRemovendoId(null);
+    }
+  }
+
+  async function limparFilaPorStatus(status: StatusDisparo) {
+    if (!secretAtivo) return;
+    setCarregandoFila(true);
+    setMensagemFila(null);
+
+    try {
+      const res = await fetch(`/api/fila?status=${status}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${secretAtivo}` },
+      });
+      if (!res.ok) {
+        const json = (await res.json().catch(() => ({}))) as { error?: string };
+        setMensagemFila(json.error ?? 'Erro ao limpar fila.');
+        return;
+      }
+      await Promise.all([
+        carregarFila(secretAtivo, filtroFila),
+        carregarStatus(secretAtivo),
+      ]);
+      setMensagemFila(`Itens com status "${status}" removidos da fila.`);
+    } finally {
+      setCarregandoFila(false);
+    }
+  }
+
+  function adicionarTermo() {
+    const limpo = novoTermo.trim().toLowerCase();
+    if (!limpo) return;
+    if (!termosEditaveis.includes(limpo)) {
+      setTermosEditaveis((prev) => [...prev, limpo]);
+    }
+    setNovoTermo('');
+  }
+
+  function removerTermo(termo: string) {
+    setTermosEditaveis((prev) => prev.filter((t) => t !== termo));
+  }
+
+  async function salvarRegras() {
+    if (!secretAtivo) return;
+    setSalvandoRegras(true);
+    setFeedbackRegras(null);
+
+    try {
+      const res = await fetch('/api/config/regras', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${secretAtivo}`,
+        },
+        body: JSON.stringify({
+          termosBusca: termosEditaveis,
+          descontoMinimoPercentual: descontoMinimo,
+          termosPorCiclo,
+        }),
+      });
+
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        regras?: StatusResponse['regras'];
+      };
+
+      if (!res.ok) {
+        setFeedbackRegras({
+          tipo: 'erro',
+          texto: json.error ?? `Erro ao salvar (HTTP ${res.status}).`,
+        });
+        return;
+      }
+
+      if (json.regras) {
+        setTermosEditaveis(json.regras.termosBusca);
+        setTermosPorCiclo(json.regras.termosPorCiclo);
+        setDescontoMinimo(json.regras.descontoMinimoPercentual);
+      }
+
+      setFeedbackRegras({
+        tipo: 'ok',
+        texto: 'Configurações salvas no Supabase e já ativas para as próximas capturas!',
+      });
+      await carregarStatus(secretAtivo);
+    } catch {
+      setFeedbackRegras({
+        tipo: 'erro',
+        texto: 'Falha de rede ao salvar configurações.',
+      });
+    } finally {
+      setSalvandoRegras(false);
+    }
+  }
+
   async function copiarTexto(id: string, texto: string) {
     try {
       await navigator.clipboard.writeText(texto);
       setCopiado(id);
       setTimeout(() => setCopiado(null), 2000);
     } catch {
-      // Clipboard indisponível em contextos não-seguros
+      // Clipboard indisponível
     }
   }
-
-  const termosExibidos = statusData?.regras.termosBusca ?? [
-    'smart tv',
-    'fone bluetooth',
-    'air fryer',
-    'ssd',
-    'aspirador robo',
-    'notebook',
-    'monitor gamer',
-    'cafeteira expresso',
-  ];
-  const descontoExibido = statusData?.regras.descontoMinimoPercentual ?? 15;
 
   return (
     <div className="min-h-screen bg-zinc-50 text-zinc-900">
       {/* Cabeçalho */}
       <header className="border-b border-zinc-200 bg-white">
-        <div className="mx-auto flex max-w-5xl flex-col gap-4 px-6 py-6 sm:flex-row sm:items-center sm:justify-between">
+        <div className="mx-auto flex max-w-5xl flex-col gap-4 px-6 py-5 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <div className="flex items-center gap-2">
-              <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-zinc-900 text-xs font-bold text-white">
+            <div className="flex items-center gap-2.5">
+              <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-900 text-xs font-bold text-white">
                 FW
               </span>
-              <h1 className="text-xl font-semibold tracking-tight text-zinc-900">
-                Filiados WPP — Central de Configurações
+              <h1 className="text-lg font-semibold tracking-tight text-zinc-900">
+                Filiados WPP — Configurações &amp; Fila
               </h1>
             </div>
-            <p className="mt-1 text-sm text-zinc-500">
-              Painel simples e didático para acompanhar integrações, testar rotas e configurar o cron.
+            <p className="mt-1 text-xs text-zinc-500">
+              Gerencie buscas, percentual de desconto, fila de disparos, conexões e cron.
             </p>
           </div>
 
           {secretAtivo ? (
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700">
                 <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                Painel desbloqueado
+                Desbloqueado
               </span>
               <button
                 type="button"
@@ -293,7 +526,7 @@ export function ConfigDashboard() {
                 value={secretInput}
                 onChange={(e) => setSecretInput(e.target.value)}
                 placeholder="Digite seu CRON_SECRET"
-                className="w-52 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:outline-none"
+                className="w-48 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:outline-none"
               />
               <button
                 type="submit"
@@ -305,6 +538,35 @@ export function ConfigDashboard() {
             </form>
           )}
         </div>
+
+        {/* Navegação por Abas */}
+        <div className="mx-auto max-w-5xl px-6">
+          <nav className="-mb-px flex gap-1 overflow-x-auto" aria-label="Abas de configuração">
+            {ABAS.map((aba) => {
+              const ativa = abaAtiva === aba.id;
+              return (
+                <button
+                  key={aba.id}
+                  type="button"
+                  onClick={() => handleTrocarAba(aba.id)}
+                  className={`whitespace-nowrap border-b-2 px-3.5 py-2.5 text-sm font-medium transition ${
+                    ativa
+                      ? 'border-zinc-900 text-zinc-900'
+                      : 'border-transparent text-zinc-500 hover:border-zinc-300 hover:text-zinc-800'
+                  }`}
+                >
+                  {aba.label}
+                  {aba.id === 'fila' && statusData && statusData.metricas.filaPendente > 0 && (
+                    <span className="ml-1.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800">
+                      {statusData.metricas.filaPendente}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
         {erroAuth && (
           <div className="border-t border-red-100 bg-red-50 px-6 py-2.5 text-center text-xs font-medium text-red-700">
             {erroAuth}
@@ -312,271 +574,586 @@ export function ConfigDashboard() {
         )}
       </header>
 
-      <main className="mx-auto max-w-5xl space-y-8 px-6 py-8">
-        {/* Seção 1: Resumo em Tempo Real */}
-        <section>
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-sm font-semibold uppercase tracking-wider text-zinc-500">
-              1. Visão Geral do Sistema
-            </h2>
-            {!secretAtivo && (
-              <span className="text-xs text-zinc-400">
-                Informe o CRON_SECRET acima para carregar métricas reais
-              </span>
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <div className="rounded-xl border border-zinc-200 bg-white p-4">
-              <p className="text-xs text-zinc-500">Banco Supabase</p>
-              <p className="mt-1 text-lg font-semibold text-zinc-900">
-                {statusData
-                  ? statusData.metricas.bancoConectado
-                    ? 'Conectado'
-                    : 'Desconectado'
-                  : '—'}
-              </p>
-            </div>
-            <div className="rounded-xl border border-zinc-200 bg-white p-4">
-              <p className="text-xs text-zinc-500">Ofertas no Histórico</p>
-              <p className="mt-1 text-lg font-semibold text-zinc-900">
-                {statusData ? statusData.metricas.historicoTotal : '—'}
-              </p>
-            </div>
-            <div className="rounded-xl border border-zinc-200 bg-white p-4">
-              <p className="text-xs text-zinc-500">Na Fila (Pendentes)</p>
-              <p className="mt-1 text-lg font-semibold text-amber-600">
-                {statusData ? statusData.metricas.filaPendente : '—'}
-              </p>
-            </div>
-            <div className="rounded-xl border border-zinc-200 bg-white p-4">
-              <p className="text-xs text-zinc-500">Disparos Enviados</p>
-              <p className="mt-1 text-lg font-semibold text-emerald-600">
-                {statusData ? statusData.metricas.filaEnviado : '—'}
-              </p>
-            </div>
-          </div>
-        </section>
-
-        {/* Seção 2: Testes Rápidos */}
-        <section className="rounded-xl border border-zinc-200 bg-white p-6">
-          <h2 className="text-base font-semibold text-zinc-900">
-            2. Testes Manuais (1 Clique)
-          </h2>
-          <p className="mt-1 text-sm text-zinc-500">
-            Valide cada etapa sem esperar o cron-job.org rodar. Requer painel desbloqueado.
-          </p>
-
-          <div className="mt-4 flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              disabled={!secretAtivo || executandoAcao !== null}
-              onClick={() => void executarRota('/api/health')}
-              className="rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {executandoAcao === '/api/health' ? 'Testando...' : 'Testar Saúde (/api/health)'}
-            </button>
-
-            <div className="flex items-center overflow-hidden rounded-lg border border-zinc-200">
-              <input
-                type="text"
-                value={termoTeste}
-                onChange={(e) => setTermoTeste(e.target.value)}
-                placeholder="termo (ex: fone)"
-                className="w-40 bg-white px-3 py-2 text-sm text-zinc-900 focus:outline-none"
-              />
-              <button
-                type="button"
-                disabled={!secretAtivo || executandoAcao !== null}
-                onClick={() =>
-                  void executarRota(
-                    `/api/test-captura?termo=${encodeURIComponent(termoTeste.trim() || 'fone')}`,
-                  )
-                }
-                className="border-l border-zinc-200 bg-zinc-50 px-3.5 py-2 text-sm font-medium text-zinc-700 transition hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {executandoAcao?.startsWith('/api/test-captura')
-                  ? 'Buscando...'
-                  : 'Testar Captura (Dry-Run)'}
-              </button>
-            </div>
-
-            <button
-              type="button"
-              disabled={!secretAtivo || executandoAcao !== null}
-              onClick={() => void executarRota('/api/cron/capturar')}
-              className="rounded-lg bg-zinc-900 px-3.5 py-2 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {executandoAcao === '/api/cron/capturar'
-                ? 'Capturando...'
-                : 'Capturar e Enfileirar'}
-            </button>
-
-            <button
-              type="button"
-              disabled={!secretAtivo || executandoAcao !== null}
-              onClick={() => void executarRota('/api/cron/disparar')}
-              className="rounded-lg bg-emerald-600 px-3.5 py-2 text-sm font-medium text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {executandoAcao === '/api/cron/disparar'
-                ? 'Disparando...'
-                : 'Disparar Fila WhatsApp'}
-            </button>
-          </div>
-
-          {resultadoTeste && (
-            <div className="mt-4 rounded-lg border border-zinc-200 bg-zinc-950 p-4 text-zinc-100">
-              <div className="mb-2 flex items-center justify-between text-xs text-zinc-400">
-                <span className="font-mono">{resultadoTeste.rota}</span>
-                <span
-                  className={
-                    resultadoTeste.status >= 200 && resultadoTeste.status < 300
-                      ? 'font-semibold text-emerald-400'
-                      : 'font-semibold text-red-400'
-                  }
-                >
-                  HTTP {resultadoTeste.status}
-                </span>
+      <main className="mx-auto max-w-5xl px-6 py-8">
+        {/* ABA 1: VISÃO GERAL & TESTES */}
+        {abaAtiva === 'visao-geral' && (
+          <div className="space-y-6">
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
+              <div className="rounded-xl border border-zinc-200 bg-white p-4">
+                <p className="text-xs text-zinc-500">Banco Supabase</p>
+                <p className="mt-1 text-base font-semibold text-zinc-900">
+                  {statusData
+                    ? statusData.metricas.bancoConectado
+                      ? 'Conectado'
+                      : 'Desconectado'
+                    : '—'}
+                </p>
               </div>
-              <pre className="max-h-72 overflow-auto font-mono text-xs leading-relaxed">
-                {JSON.stringify(resultadoTeste.dados, null, 2)}
-              </pre>
+              <div className="rounded-xl border border-zinc-200 bg-white p-4">
+                <p className="text-xs text-zinc-500">Histórico</p>
+                <p className="mt-1 text-base font-semibold text-zinc-900">
+                  {statusData ? statusData.metricas.historicoTotal : '—'}
+                </p>
+              </div>
+              <div className="rounded-xl border border-zinc-200 bg-white p-4">
+                <p className="text-xs text-zinc-500">Na Fila</p>
+                <p className="mt-1 text-base font-semibold text-amber-600">
+                  {statusData ? statusData.metricas.filaPendente : '—'}
+                </p>
+              </div>
+              <div className="rounded-xl border border-zinc-200 bg-white p-4">
+                <p className="text-xs text-zinc-500">Enviados</p>
+                <p className="mt-1 text-base font-semibold text-emerald-600">
+                  {statusData ? statusData.metricas.filaEnviado : '—'}
+                </p>
+              </div>
+              <div className="rounded-xl border border-zinc-200 bg-white p-4">
+                <p className="text-xs text-zinc-500">Com Erro</p>
+                <p className="mt-1 text-base font-semibold text-red-600">
+                  {statusData ? statusData.metricas.filaErro : '—'}
+                </p>
+              </div>
             </div>
-          )}
-        </section>
 
-        {/* Seção 3: Integrações e Variáveis de Ambiente */}
-        <section>
-          <div className="mb-3">
-            <h2 className="text-sm font-semibold uppercase tracking-wider text-zinc-500">
-              3. Integrações e Variáveis de Ambiente (Vercel / .env.local)
-            </h2>
-            <p className="mt-1 text-sm text-zinc-500">
-              Por segurança, chaves e tokens ficam nas variáveis de ambiente da Vercel (Settings → Environment Variables). Após alterar qualquer variável na Vercel, faça um Redeploy.
-            </p>
-          </div>
+            <div className="rounded-xl border border-zinc-200 bg-white p-6">
+              <h2 className="text-base font-semibold text-zinc-900">
+                Testes Manuais (1 Clique)
+              </h2>
+              <p className="mt-1 text-sm text-zinc-500">
+                Valide cada etapa manualmente sem esperar o cron-job.org. Requer painel desbloqueado.
+              </p>
 
-          <div className="grid gap-4 md:grid-cols-2">
-            {INTEGRACOES_GUIA.map((item) => (
-              <div
-                key={item.chave}
-                className="flex flex-col justify-between rounded-xl border border-zinc-200 bg-white p-5"
-              >
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <h3 className="text-sm font-semibold text-zinc-900">{item.nome}</h3>
-                    <BadgeStatus
-                      ativo={statusData?.integracoes[item.chave]}
-                      carregado={Boolean(statusData)}
-                    />
+              <div className="mt-4 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  disabled={!secretAtivo || executandoAcao !== null}
+                  onClick={() => void executarRota('/api/health')}
+                  className="rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {executandoAcao === '/api/health' ? 'Testando...' : 'Testar Saúde'}
+                </button>
+
+                <div className="flex items-center overflow-hidden rounded-lg border border-zinc-200">
+                  <input
+                    type="text"
+                    value={termoTeste}
+                    onChange={(e) => setTermoTeste(e.target.value)}
+                    placeholder="termo (ex: fone)"
+                    className="w-40 bg-white px-3 py-2 text-sm text-zinc-900 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={!secretAtivo || executandoAcao !== null}
+                    onClick={() =>
+                      void executarRota(
+                        `/api/test-captura?termo=${encodeURIComponent(termoTeste.trim() || 'fone')}`,
+                      )
+                    }
+                    className="border-l border-zinc-200 bg-zinc-50 px-3.5 py-2 text-sm font-medium text-zinc-700 transition hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {executandoAcao?.startsWith('/api/test-captura')
+                      ? 'Buscando...'
+                      : 'Testar Captura (Dry-Run)'}
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!secretAtivo || executandoAcao !== null}
+                  onClick={() => void executarRota('/api/cron/capturar')}
+                  className="rounded-lg bg-zinc-900 px-3.5 py-2 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {executandoAcao === '/api/cron/capturar'
+                    ? 'Capturando...'
+                    : 'Capturar e Enfileirar'}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!secretAtivo || executandoAcao !== null}
+                  onClick={() => void executarRota('/api/cron/disparar')}
+                  className="rounded-lg bg-emerald-600 px-3.5 py-2 text-sm font-medium text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {executandoAcao === '/api/cron/disparar'
+                    ? 'Disparando...'
+                    : 'Disparar Fila WhatsApp'}
+                </button>
+              </div>
+
+              {resultadoTeste && (
+                <div className="mt-4 rounded-lg border border-zinc-200 bg-zinc-950 p-4 text-zinc-100">
+                  <div className="mb-2 flex items-center justify-between text-xs text-zinc-400">
+                    <span className="font-mono">{resultadoTeste.rota}</span>
+                    <span
+                      className={
+                        resultadoTeste.status >= 200 && resultadoTeste.status < 300
+                          ? 'font-semibold text-emerald-400'
+                          : 'font-semibold text-red-400'
+                      }
+                    >
+                      HTTP {resultadoTeste.status}
+                    </span>
                   </div>
-                  <p className="mt-1.5 text-sm text-zinc-600">{item.descricao}</p>
+                  <pre className="max-h-72 overflow-auto font-mono text-xs leading-relaxed">
+                    {JSON.stringify(resultadoTeste.dados, null, 2)}
+                  </pre>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
-                  <div className="mt-3 flex flex-wrap gap-1.5">
-                    {item.variaveis.map((v) => (
-                      <code
-                        key={v}
-                        className="rounded bg-zinc-100 px-2 py-0.5 font-mono text-xs text-zinc-700"
-                      >
-                        {v}
-                      </code>
-                    ))}
+        {/* ABA 2: FILA DE DISPAROS */}
+        {abaAtiva === 'fila' && (
+          <div className="space-y-4">
+            <div className="flex flex-col justify-between gap-3 rounded-xl border border-zinc-200 bg-white p-5 sm:flex-row sm:items-center">
+              <div>
+                <h2 className="text-base font-semibold text-zinc-900">
+                  Gerenciar Fila de Disparos
+                </h2>
+                <p className="mt-0.5 text-sm text-zinc-500">
+                  Visualize e exclua ofertas pendentes antes do envio, ou limpe registros antigos.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {(['pendente', 'enviado', 'erro', 'todos'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    disabled={!secretAtivo}
+                    onClick={() => {
+                      setFiltroFila(st);
+                      if (secretAtivo) void carregarFila(secretAtivo, st);
+                    }}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-medium capitalize transition ${
+                      filtroFila === st
+                        ? 'bg-zinc-900 text-white'
+                        : 'border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
+                    } disabled:opacity-50`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {!secretAtivo ? (
+              <div className="rounded-xl border border-zinc-200 bg-white p-8 text-center text-sm text-zinc-500">
+                Desbloqueie o painel com seu <code className="font-mono">CRON_SECRET</code> no topo para visualizar e excluir itens da fila.
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void carregarFila(secretAtivo, filtroFila)}
+                    disabled={carregandoFila}
+                    className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+                  >
+                    {carregandoFila ? 'Carregando...' : 'Recarregar Lista'}
+                  </button>
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void limparFilaPorStatus('pendente')}
+                      disabled={carregandoFila}
+                      className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                    >
+                      Limpar pendentes
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void limparFilaPorStatus('enviado')}
+                      disabled={carregandoFila}
+                      className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+                    >
+                      Limpar enviados
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void limparFilaPorStatus('erro')}
+                      disabled={carregandoFila}
+                      className="rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100 disabled:opacity-50"
+                    >
+                      Limpar erros
+                    </button>
                   </div>
                 </div>
 
-                <p className="mt-4 border-t border-zinc-100 pt-3 text-xs text-zinc-500">
-                  {item.dica}
-                </p>
-              </div>
-            ))}
-          </div>
-        </section>
+                {mensagemFila && (
+                  <div className="rounded-lg border border-zinc-200 bg-white px-4 py-2.5 text-xs font-medium text-zinc-700">
+                    {mensagemFila}
+                  </div>
+                )}
 
-        {/* Seção 4: Regras de Busca e Desconto */}
-        <section className="rounded-xl border border-zinc-200 bg-white p-6">
-          <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
+                {itensFila.length === 0 ? (
+                  <div className="rounded-xl border border-zinc-200 bg-white p-8 text-center text-sm text-zinc-500">
+                    Nenhum item encontrado na fila para o filtro &ldquo;{filtroFila}&rdquo;.
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {itensFila.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex flex-col justify-between gap-4 rounded-xl border border-zinc-200 bg-white p-4 sm:flex-row sm:items-start"
+                      >
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-xs text-zinc-400">#{item.id}</span>
+                            <BadgeStatusFila status={item.status} />
+                            {item.historico_ofertas?.marketplace && (
+                              <span className="rounded bg-zinc-100 px-2 py-0.5 text-xs font-medium uppercase text-zinc-700">
+                                {item.historico_ofertas.marketplace}
+                              </span>
+                            )}
+                            <span className="text-xs text-zinc-400">
+                              Tentativas: {item.tentativas} · Criado em{' '}
+                              {new Date(item.criado_em).toLocaleString('pt-BR')}
+                            </span>
+                          </div>
+
+                          {item.historico_ofertas?.titulo && (
+                            <p className="text-sm font-semibold text-zinc-900">
+                              {item.historico_ofertas.titulo}
+                            </p>
+                          )}
+
+                          <p className="whitespace-pre-line rounded-lg bg-zinc-50 p-2.5 text-xs text-zinc-600">
+                            {item.mensagem_formatada}
+                          </p>
+
+                          {item.erro_log && (
+                            <p className="text-xs font-medium text-red-600">
+                              Erro: {item.erro_log}
+                            </p>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={removendoId === item.id}
+                          onClick={() => void excluirItemFila(item.id)}
+                          className="shrink-0 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700 transition hover:bg-red-100 disabled:opacity-50"
+                        >
+                          {removendoId === item.id ? 'Excluindo...' : 'Excluir'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
+        {/* ABA 3: CONFIGURAÇÕES DE BUSCA */}
+        {abaAtiva === 'busca' && (
+          <div className="rounded-xl border border-zinc-200 bg-white p-6 space-y-6">
             <div>
               <h2 className="text-base font-semibold text-zinc-900">
-                4. Regras de Busca e Filtro de Ofertas
+                Configurações de Busca
               </h2>
               <p className="mt-1 text-sm text-zinc-500">
-                Definidas no arquivo{' '}
-                <code className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-xs text-zinc-700">
-                  src/config/buscas.ts
-                </code>
-                . A cada execução do cron de captura, 2 termos são consultados em rotação.
+                Defina quais palavras-chave serão pesquisadas nos marketplaces e quantos termos são consultados por execução do cron.
               </p>
             </div>
-            <span className="inline-flex w-fit items-center rounded-lg bg-zinc-100 px-3 py-1.5 text-xs font-semibold text-zinc-800">
-              Desconto mínimo: {descontoExibido}% OFF
-            </span>
-          </div>
 
-          <div className="mt-4 flex flex-wrap gap-2">
-            {termosExibidos.map((termo) => (
-              <span
-                key={termo}
-                className="rounded-full border border-zinc-200 bg-zinc-50 px-3 py-1 text-xs font-medium text-zinc-700"
+            <div>
+              <label className="block text-sm font-medium text-zinc-800">
+                Adicionar novo termo de busca
+              </label>
+              <div className="mt-2 flex gap-2">
+                <input
+                  type="text"
+                  value={novoTermo}
+                  onChange={(e) => setNovoTermo(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      adicionarTermo();
+                    }
+                  }}
+                  placeholder="Ex.: teclado mecanico, microondas..."
+                  className="w-full max-w-sm rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={adicionarTermo}
+                  className="rounded-lg border border-zinc-200 bg-zinc-50 px-4 py-2 text-sm font-medium text-zinc-800 hover:bg-zinc-100"
+                >
+                  Adicionar
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <p className="text-sm font-medium text-zinc-800">
+                Termos ativos ({termosEditaveis.length})
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {termosEditaveis.map((termo) => (
+                  <span
+                    key={termo}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-3 py-1 text-xs font-medium text-zinc-800"
+                  >
+                    {termo}
+                    <button
+                      type="button"
+                      onClick={() => removerTermo(termo)}
+                      className="ml-0.5 text-zinc-400 hover:text-red-600"
+                      title={`Remover ${termo}`}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div className="max-w-xs">
+              <label
+                htmlFor="termos-por-ciclo"
+                className="block text-sm font-medium text-zinc-800"
               >
-                {termo}
-              </span>
-            ))}
-          </div>
-        </section>
-
-        {/* Seção 5: Configuração do cron-job.org */}
-        <section className="rounded-xl border border-zinc-200 bg-white p-6">
-          <h2 className="text-base font-semibold text-zinc-900">
-            5. Agendamento Automático (cron-job.org)
-          </h2>
-          <p className="mt-1 text-sm text-zinc-500">
-            Crie dois jobs do tipo <code className="font-mono text-xs">GET</code> enviando o header{' '}
-            <code className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-xs text-zinc-700">
-              Authorization: Bearer SEU_CRON_SECRET
-            </code>
-            .
-          </p>
-
-          <div className="mt-4 grid gap-4 md:grid-cols-2">
-            <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
-                  Job 1 · A cada 10–15 min
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void copiarTexto('job1', `${origin}/api/cron/capturar`)}
-                  className="text-xs font-medium text-zinc-700 underline hover:text-zinc-900"
-                >
-                  {copiado === 'job1' ? 'Copiado!' : 'Copiar URL'}
-                </button>
-              </div>
-              <p className="mt-1 text-sm font-medium text-zinc-900">Capturar e Deduplicar</p>
-              <code className="mt-2 block break-all rounded bg-white p-2 font-mono text-xs text-zinc-700 ring-1 ring-zinc-200">
-                {origin}/api/cron/capturar
-              </code>
+                Termos por execução do cron (1 a 10)
+              </label>
+              <p className="mt-0.5 text-xs text-zinc-500">
+                Recomendado: 2 termos por ciclo para manter a resposta rápida na Vercel.
+              </p>
+              <input
+                id="termos-por-ciclo"
+                type="number"
+                min={1}
+                max={10}
+                value={termosPorCiclo}
+                onChange={(e) => setTermosPorCiclo(Number(e.target.value))}
+                className="mt-2 w-28 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+              />
             </div>
 
-            <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
-                  Job 2 · A cada 2–5 min
+            <div className="flex flex-wrap items-center gap-3 border-t border-zinc-100 pt-4">
+              <button
+                type="button"
+                disabled={!secretAtivo || salvandoRegras || termosEditaveis.length === 0}
+                onClick={() => void salvarRegras()}
+                className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {salvandoRegras ? 'Salvando...' : 'Salvar Configurações de Busca'}
+              </button>
+              {!secretAtivo && (
+                <span className="text-xs text-zinc-500">
+                  Desbloqueie com seu CRON_SECRET no topo para salvar.
                 </span>
-                <button
-                  type="button"
-                  onClick={() => void copiarTexto('job2', `${origin}/api/cron/disparar`)}
-                  className="text-xs font-medium text-zinc-700 underline hover:text-zinc-900"
-                >
-                  {copiado === 'job2' ? 'Copiado!' : 'Copiar URL'}
-                </button>
+              )}
+            </div>
+
+            {feedbackRegras && (
+              <div
+                className={`rounded-lg px-4 py-3 text-xs font-medium ${
+                  feedbackRegras.tipo === 'ok'
+                    ? 'bg-emerald-50 text-emerald-800'
+                    : 'bg-red-50 text-red-700'
+                }`}
+              >
+                {feedbackRegras.texto}
               </div>
-              <p className="mt-1 text-sm font-medium text-zinc-900">Disparar Fila WhatsApp</p>
-              <code className="mt-2 block break-all rounded bg-white p-2 font-mono text-xs text-zinc-700 ring-1 ring-zinc-200">
-                {origin}/api/cron/disparar
-              </code>
+            )}
+          </div>
+        )}
+
+        {/* ABA 4: CONFIGURAÇÕES DE % DE DESCONTO */}
+        {abaAtiva === 'desconto' && (
+          <div className="rounded-xl border border-zinc-200 bg-white p-6 space-y-6">
+            <div>
+              <h2 className="text-base font-semibold text-zinc-900">
+                Configurações de % de Desconto
+              </h2>
+              <p className="mt-1 text-sm text-zinc-500">
+                Apenas produtos com desconto real igual ou superior a este percentual entram no histórico e vão para a fila do WhatsApp.
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-5">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-medium text-zinc-800">
+                  Desconto mínimo exigido
+                </span>
+                <span className="rounded-lg bg-zinc-900 px-3 py-1 text-sm font-bold text-white">
+                  {descontoMinimo}% OFF
+                </span>
+              </div>
+
+              <input
+                type="range"
+                min={5}
+                max={80}
+                step={1}
+                value={descontoMinimo}
+                onChange={(e) => setDescontoMinimo(Number(e.target.value))}
+                className="mt-4 w-full accent-zinc-900"
+              />
+
+              <div className="mt-3 flex items-center gap-3">
+                <label htmlFor="desconto-numero" className="text-xs text-zinc-600">
+                  Ou digite o valor exato (1% a 95%):
+                </label>
+                <input
+                  id="desconto-numero"
+                  type="number"
+                  min={1}
+                  max={95}
+                  value={descontoMinimo}
+                  onChange={(e) => setDescontoMinimo(Number(e.target.value))}
+                  className="w-20 rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-zinc-200 bg-white p-4 text-xs text-zinc-600 space-y-1">
+              <p className="font-semibold text-zinc-800">Como o filtro funciona:</p>
+              <p>1. O produto precisa ter preço atual maior que zero e preço anterior maior que o atual.</p>
+              <p>2. Se o percentual calculado for menor que {descontoMinimo}%, ele é descartado.</p>
+              <p>3. Se o produto já foi enviado antes, ele só volta para a fila se o preço cair novamente.</p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 border-t border-zinc-100 pt-4">
+              <button
+                type="button"
+                disabled={!secretAtivo || salvandoRegras}
+                onClick={() => void salvarRegras()}
+                className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {salvandoRegras ? 'Salvando...' : 'Salvar % de Desconto'}
+              </button>
+              {!secretAtivo && (
+                <span className="text-xs text-zinc-500">
+                  Desbloqueie com seu CRON_SECRET no topo para salvar.
+                </span>
+              )}
+            </div>
+
+            {feedbackRegras && (
+              <div
+                className={`rounded-lg px-4 py-3 text-xs font-medium ${
+                  feedbackRegras.tipo === 'ok'
+                    ? 'bg-emerald-50 text-emerald-800'
+                    : 'bg-red-50 text-red-700'
+                }`}
+              >
+                {feedbackRegras.texto}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ABA 5: CONEXÕES */}
+        {abaAtiva === 'conexoes' && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-zinc-200 bg-white p-5">
+              <h2 className="text-base font-semibold text-zinc-900">
+                Conexões e Variáveis de Ambiente
+              </h2>
+              <p className="mt-1 text-sm text-zinc-500">
+                Por segurança, chaves e tokens são configurados na Vercel (Settings → Environment Variables). Após alterar qualquer variável na Vercel, faça um Redeploy.
+              </p>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              {INTEGRACOES_GUIA.map((item) => (
+                <div
+                  key={item.chave}
+                  className="flex flex-col justify-between rounded-xl border border-zinc-200 bg-white p-5"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <h3 className="text-sm font-semibold text-zinc-900">{item.nome}</h3>
+                      <BadgeStatus
+                        ativo={statusData?.integracoes[item.chave]}
+                        carregado={Boolean(statusData)}
+                      />
+                    </div>
+                    <p className="mt-1.5 text-sm text-zinc-600">{item.descricao}</p>
+
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {item.variaveis.map((v) => (
+                        <code
+                          key={v}
+                          className="rounded bg-zinc-100 px-2 py-0.5 font-mono text-xs text-zinc-700"
+                        >
+                          {v}
+                        </code>
+                      ))}
+                    </div>
+                  </div>
+
+                  <p className="mt-4 border-t border-zinc-100 pt-3 text-xs text-zinc-500">
+                    {item.dica}
+                  </p>
+                </div>
+              ))}
             </div>
           </div>
-        </section>
+        )}
+
+        {/* ABA 6: AGENDAMENTO (CRON) */}
+        {abaAtiva === 'cron' && (
+          <div className="rounded-xl border border-zinc-200 bg-white p-6 space-y-4">
+            <div>
+              <h2 className="text-base font-semibold text-zinc-900">
+                Agendamento Automático (cron-job.org)
+              </h2>
+              <p className="mt-1 text-sm text-zinc-500">
+                Configure dois jobs do tipo <code className="font-mono text-xs">GET</code> enviando o header{' '}
+                <code className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-xs text-zinc-700">
+                  Authorization: Bearer SEU_CRON_SECRET
+                </code>
+                .
+              </p>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
+                    Job 1 · A cada 10–15 min
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void copiarTexto('job1', `${origin}/api/cron/capturar`)}
+                    className="text-xs font-medium text-zinc-700 underline hover:text-zinc-900"
+                  >
+                    {copiado === 'job1' ? 'Copiado!' : 'Copiar URL'}
+                  </button>
+                </div>
+                <p className="mt-1 text-sm font-medium text-zinc-900">Capturar e Deduplicar</p>
+                <code className="mt-2 block break-all rounded bg-white p-2 font-mono text-xs text-zinc-700 ring-1 ring-zinc-200">
+                  {origin}/api/cron/capturar
+                </code>
+              </div>
+
+              <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
+                    Job 2 · A cada 2–5 min
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void copiarTexto('job2', `${origin}/api/cron/disparar`)}
+                    className="text-xs font-medium text-zinc-700 underline hover:text-zinc-900"
+                  >
+                    {copiado === 'job2' ? 'Copiado!' : 'Copiar URL'}
+                  </button>
+                </div>
+                <p className="mt-1 text-sm font-medium text-zinc-900">Disparar Fila WhatsApp</p>
+                <code className="mt-2 block break-all rounded bg-white p-2 font-mono text-xs text-zinc-700 ring-1 ring-zinc-200">
+                  {origin}/api/cron/disparar
+                </code>
+              </div>
+            </div>
+          </div>
+        )}
       </main>
     </div>
   );

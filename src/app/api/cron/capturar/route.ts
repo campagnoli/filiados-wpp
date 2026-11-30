@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server';
-import { selecionarTermosDoCiclo } from '@/config/buscas';
 import { isCronAuthorized } from '@/lib/auth';
+import {
+  obterConfiguracoesAtivas,
+  selecionarTermosRotativos,
+} from '@/lib/configuracoes';
 import { capturarTodasOfertas } from '@/services/marketplaces';
 import { processarEDeduplicarOfertas } from '@/services/ofertas/deduplicador';
 
@@ -10,11 +13,14 @@ export async function GET(request: Request) {
   }
 
   try {
+    const config = await obterConfiguracoesAtivas();
     const { searchParams } = new URL(request.url);
     const termoParam = searchParams.get('termo')?.trim();
-    const termos = termoParam ? [termoParam] : selecionarTermosDoCiclo(2);
+    const termos = termoParam
+      ? [termoParam]
+      : selecionarTermosRotativos(config.termosBusca, config.termosPorCiclo);
 
-    const ofertas = await capturarTodasOfertas(termos);
+    const ofertas = await capturarTodasOfertas(termos, config.descontoMinimoPercentual);
     const resumo = await processarEDeduplicarOfertas(ofertas);
 
     return NextResponse.json({

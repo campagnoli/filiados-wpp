@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
-import { DESCONTO_MINIMO_PERCENTUAL, TERMOS_BUSCA } from '@/config/buscas';
 import { isCronAuthorized } from '@/lib/auth';
+import { obterConfiguracoesAtivas } from '@/lib/configuracoes';
 import { supabaseAdmin } from '@/lib/supabase';
 
 export async function GET(request: Request) {
@@ -78,12 +78,11 @@ export async function GET(request: Request) {
     metricas.bancoConectado = false;
   }
 
+  const regras = await obterConfiguracoesAtivas();
+
   return NextResponse.json({
     integracoes,
     metricas,
-    regras: {
-      descontoMinimoPercentual: DESCONTO_MINIMO_PERCENTUAL,
-      termosBusca: TERMOS_BUSCA,
-    },
+    regras,
   });
 }
