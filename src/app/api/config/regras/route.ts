@@ -6,6 +6,8 @@ interface AtualizarRegrasBody {
   termosBusca?: unknown;
   descontoMinimoPercentual?: unknown;
   termosPorCiclo?: unknown;
+  mensagensPorExecucao?: unknown;
+  intervaloDisparoMinutos?: unknown;
 }
 
 export async function PUT(request: Request) {
@@ -28,6 +30,10 @@ export async function PUT(request: Request) {
 
     const desconto = Number(body.descontoMinimoPercentual);
     const porCiclo = Number(body.termosPorCiclo);
+    const msgsPorExecucao =
+      body.mensagensPorExecucao !== undefined ? Number(body.mensagensPorExecucao) : 5;
+    const intervaloMin =
+      body.intervaloDisparoMinutos !== undefined ? Number(body.intervaloDisparoMinutos) : 1;
 
     if (!termos || termos.length === 0) {
       return NextResponse.json(
@@ -50,12 +56,28 @@ export async function PUT(request: Request) {
       );
     }
 
+    if (!Number.isInteger(msgsPorExecucao) || msgsPorExecucao < 1 || msgsPorExecucao > 15) {
+      return NextResponse.json(
+        { error: 'Mensagens por execução deve ser um inteiro entre 1 e 15.' },
+        { status: 400 },
+      );
+    }
+
+    if (!Number.isInteger(intervaloMin) || intervaloMin < 0 || intervaloMin > 60) {
+      return NextResponse.json(
+        { error: 'Intervalo em minutos deve ser um inteiro entre 0 e 60.' },
+        { status: 400 },
+      );
+    }
+
     const { error } = await supabaseAdmin.from('configuracoes_sistema').upsert(
       {
         id: 1,
         termos_busca: termos,
         desconto_minimo_percentual: desconto,
         termos_por_ciclo: porCiclo,
+        mensagens_por_execucao: msgsPorExecucao,
+        intervalo_disparo_minutos: intervaloMin,
         atualizado_em: new Date().toISOString(),
       },
       { onConflict: 'id' },
@@ -64,13 +86,16 @@ export async function PUT(request: Request) {
     if (error) {
       const tabelaAusente =
         error.message.includes('configuracoes_sistema') ||
+        error.message.includes('mensagens_por_execucao') ||
+        error.message.includes('intervalo_disparo_minutos') ||
         error.code === '42P01' ||
+        error.code === 'PGRST204' ||
         error.code === 'PGRST205';
 
       return NextResponse.json(
         {
           error: tabelaAusente
-            ? 'Tabela configuracoes_sistema ainda não existe no Supabase. Execute a migration 002_configuracoes.sql no SQL Editor.'
+            ? 'Execute as migrations 002_configuracoes.sql e 003_config_disparos.sql no SQL Editor do Supabase.'
             : error.message,
         },
         { status: tabelaAusente ? 400 : 500 },
@@ -83,6 +108,8 @@ export async function PUT(request: Request) {
         termosBusca: termos,
         descontoMinimoPercentual: desconto,
         termosPorCiclo: porCiclo,
+        mensagensPorExecucao: msgsPorExecucao,
+        intervaloDisparoMinutos: intervaloMin,
         origem: 'supabase',
       },
     });

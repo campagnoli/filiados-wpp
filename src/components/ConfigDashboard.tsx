@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import type { StatusDisparo } from '@/types/ofertas';
 
-type AbaId = 'visao-geral' | 'fila' | 'busca' | 'desconto' | 'conexoes' | 'cron';
+type AbaId = 'visao-geral' | 'fila' | 'cadencia' | 'busca' | 'desconto' | 'conexoes' | 'cron';
 
 interface StatusResponse {
   integracoes: {
@@ -19,12 +19,15 @@ interface StatusResponse {
     filaPendente: number;
     filaEnviado: number;
     filaErro: number;
+    ultimoEnvioEm: string | null;
     bancoConectado: boolean;
   };
   regras: {
     descontoMinimoPercentual: number;
     termosBusca: string[];
     termosPorCiclo: number;
+    mensagensPorExecucao: number;
+    intervaloDisparoMinutos: number;
     origem: 'supabase' | 'padrao';
   };
 }
@@ -58,6 +61,7 @@ const SESSION_KEY = 'filiados_wpp_cron_secret';
 const ABAS: Array<{ id: AbaId; label: string }> = [
   { id: 'visao-geral', label: 'Visão Geral & Testes' },
   { id: 'fila', label: 'Fila de Disparos' },
+  { id: 'cadencia', label: 'Cadência de Envios' },
   { id: 'busca', label: 'Busca' },
   { id: 'desconto', label: '% de Desconto' },
   { id: 'conexoes', label: 'Conexões' },
@@ -197,6 +201,8 @@ export function ConfigDashboard() {
   const [novoTermo, setNovoTermo] = useState('');
   const [termosPorCiclo, setTermosPorCiclo] = useState(2);
   const [descontoMinimo, setDescontoMinimo] = useState(15);
+  const [mensagensPorExecucao, setMensagensPorExecucao] = useState(5);
+  const [intervaloDisparoMinutos, setIntervaloDisparoMinutos] = useState(1);
   const [salvandoRegras, setSalvandoRegras] = useState(false);
   const [feedbackRegras, setFeedbackRegras] = useState<{
     tipo: 'ok' | 'erro';
@@ -216,6 +222,8 @@ export function ConfigDashboard() {
     setTermosEditaveis(json.regras.termosBusca);
     setTermosPorCiclo(json.regras.termosPorCiclo);
     setDescontoMinimo(json.regras.descontoMinimoPercentual);
+    setMensagensPorExecucao(json.regras.mensagensPorExecucao);
+    setIntervaloDisparoMinutos(json.regras.intervaloDisparoMinutos);
   }, []);
 
   const carregarStatus = useCallback(
@@ -431,6 +439,8 @@ export function ConfigDashboard() {
           termosBusca: termosEditaveis,
           descontoMinimoPercentual: descontoMinimo,
           termosPorCiclo,
+          mensagensPorExecucao,
+          intervaloDisparoMinutos,
         }),
       });
 
@@ -451,6 +461,8 @@ export function ConfigDashboard() {
         setTermosEditaveis(json.regras.termosBusca);
         setTermosPorCiclo(json.regras.termosPorCiclo);
         setDescontoMinimo(json.regras.descontoMinimoPercentual);
+        setMensagensPorExecucao(json.regras.mensagensPorExecucao);
+        setIntervaloDisparoMinutos(json.regras.intervaloDisparoMinutos);
       }
 
       setFeedbackRegras({
@@ -608,9 +620,11 @@ export function ConfigDashboard() {
                 </p>
               </div>
               <div className="rounded-xl border border-zinc-200 bg-white p-4">
-                <p className="text-xs text-zinc-500">Com Erro</p>
-                <p className="mt-1 text-base font-semibold text-red-600">
-                  {statusData ? statusData.metricas.filaErro : '—'}
+                <p className="text-xs text-zinc-500">Último Envio</p>
+                <p className="mt-1 text-sm font-semibold text-zinc-900">
+                  {statusData?.metricas.ultimoEnvioEm
+                    ? new Date(statusData.metricas.ultimoEnvioEm).toLocaleString('pt-BR')
+                    : '—'}
                 </p>
               </div>
             </div>
@@ -671,10 +685,10 @@ export function ConfigDashboard() {
                 <button
                   type="button"
                   disabled={!secretAtivo || executandoAcao !== null}
-                  onClick={() => void executarRota('/api/cron/disparar')}
+                  onClick={() => void executarRota('/api/cron/disparar?manual=1')}
                   className="rounded-lg bg-emerald-600 px-3.5 py-2 text-sm font-medium text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {executandoAcao === '/api/cron/disparar'
+                  {executandoAcao?.startsWith('/api/cron/disparar')
                     ? 'Disparando...'
                     : 'Disparar Fila WhatsApp'}
                 </button>
@@ -844,6 +858,109 @@ export function ConfigDashboard() {
                   </div>
                 )}
               </>
+            )}
+          </div>
+        )}
+
+        {/* ABA: CADÊNCIA DE ENVIOS */}
+        {abaAtiva === 'cadencia' && (
+          <div className="rounded-xl border border-zinc-200 bg-white p-6 space-y-6">
+            <div>
+              <h2 className="text-base font-semibold text-zinc-900">
+                Cadência de Envios (Mensagens por Minuto)
+              </h2>
+              <p className="mt-1 text-sm text-zinc-500">
+                Controle quantas mensagens são enviadas automaticamente por ciclo e o intervalo mínimo entre disparos.
+              </p>
+            </div>
+
+            <div className="grid gap-6 sm:grid-cols-2">
+              <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-5">
+                <label
+                  htmlFor="msgs-por-execucao"
+                  className="block text-sm font-medium text-zinc-800"
+                >
+                  Mensagens por disparo (1 a 15)
+                </label>
+                <p className="mt-1 text-xs text-zinc-500">
+                  Quantidade máxima de ofertas enviadas de cada vez ao grupo do WhatsApp.
+                </p>
+                <input
+                  id="msgs-por-execucao"
+                  type="number"
+                  min={1}
+                  max={15}
+                  value={mensagensPorExecucao}
+                  onChange={(e) => setMensagensPorExecucao(Number(e.target.value))}
+                  className="mt-3 w-28 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                />
+              </div>
+
+              <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-5">
+                <label
+                  htmlFor="intervalo-minutos"
+                  className="block text-sm font-medium text-zinc-800"
+                >
+                  Intervalo mínimo em minutos (0 a 60)
+                </label>
+                <p className="mt-1 text-xs text-zinc-500">
+                  Tempo de espera entre disparos automáticos. Use 0 para enviar sempre que o cron chamar.
+                </p>
+                <input
+                  id="intervalo-minutos"
+                  type="number"
+                  min={0}
+                  max={60}
+                  value={intervaloDisparoMinutos}
+                  onChange={(e) => setIntervaloDisparoMinutos(Number(e.target.value))}
+                  className="mt-3 w-28 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-zinc-200 bg-white p-4 text-xs text-zinc-600 space-y-1">
+              <p className="font-semibold text-zinc-800">Resumo da regra configurada:</p>
+              <p>
+                Enviar até <strong>{mensagensPorExecucao}</strong> mensagem(ns) a cada{' '}
+                <strong>
+                  {intervaloDisparoMinutos === 0
+                    ? 'chamada do cron'
+                    : `${intervaloDisparoMinutos} minuto(s)`}
+                </strong>
+                .
+              </p>
+              <p>
+                Importante: o disparo automático depende do Job 2 ativo e habilitado no{' '}
+                <strong>cron-job.org</strong> apontando para <code className="font-mono">/api/cron/disparar</code>.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 border-t border-zinc-100 pt-4">
+              <button
+                type="button"
+                disabled={!secretAtivo || salvandoRegras}
+                onClick={() => void salvarRegras()}
+                className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {salvandoRegras ? 'Salvando...' : 'Salvar Cadência de Envios'}
+              </button>
+              {!secretAtivo && (
+                <span className="text-xs text-zinc-500">
+                  Desbloqueie com seu CRON_SECRET no topo para salvar.
+                </span>
+              )}
+            </div>
+
+            {feedbackRegras && (
+              <div
+                className={`rounded-lg px-4 py-3 text-xs font-medium ${
+                  feedbackRegras.tipo === 'ok'
+                    ? 'bg-emerald-50 text-emerald-800'
+                    : 'bg-red-50 text-red-700'
+                }`}
+              >
+                {feedbackRegras.texto}
+              </div>
             )}
           </div>
         )}

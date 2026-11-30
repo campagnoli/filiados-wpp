@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { isCronAuthorized } from '@/lib/auth';
+import { obterConfiguracoesAtivas } from '@/lib/configuracoes';
+import { supabaseAdmin } from '@/lib/supabase';
 import { processarFilaDisparos } from '@/services/ofertas/processarFila';
 
 export async function GET(request: Request) {
@@ -8,14 +10,51 @@ export async function GET(request: Request) {
   }
 
   try {
+    const config = await obterConfiguracoesAtivas();
     const { searchParams } = new URL(request.url);
     const limiteParam = Number(searchParams.get('limite'));
-    const limite = Number.isFinite(limiteParam) && limiteParam > 0 ? limiteParam : 5;
+    const ehManual = searchParams.get('manual') === '1';
+
+    const limite =
+      Number.isFinite(limiteParam) && limiteParam > 0
+        ? limiteParam
+        : config.mensagensPorExecucao;
+
+    if (!ehManual && config.intervaloDisparoMinutos > 0) {
+      const { data: ultimoEnvio } = await supabaseAdmin
+        .from('fila_disparos')
+        .select('enviado_em')
+        .eq('status', 'enviado')
+        .not('enviado_em', 'is', null)
+        .order('enviado_em', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (ultimoEnvio?.enviado_em) {
+        const ultimoMs = new Date(ultimoEnvio.enviado_em).getTime();
+        const intervaloMs = config.intervaloDisparoMinutos * 60_000;
+        const proximoMs = ultimoMs + intervaloMs;
+
+        if (Date.now() < proximoMs) {
+          return NextResponse.json({
+            status: 'ok',
+            aguardandoIntervalo: true,
+            intervaloMinutos: config.intervaloDisparoMinutos,
+            proximoDisparoEm: new Date(proximoMs).toISOString(),
+            processadas: 0,
+            enviadas: 0,
+            falhas: 0,
+            timestamp: new Date().toISOString(),
+          });
+        }
+      }
+    }
 
     const resumo = await processarFilaDisparos(limite);
 
     return NextResponse.json({
       status: 'ok',
+      limiteAplicado: limite,
       ...resumo,
       timestamp: new Date().toISOString(),
     });

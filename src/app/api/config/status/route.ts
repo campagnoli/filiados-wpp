@@ -43,27 +43,37 @@ export async function GET(request: Request) {
     filaPendente: 0,
     filaEnviado: 0,
     filaErro: 0,
+    ultimoEnvioEm: null as string | null,
     bancoConectado: false,
   };
 
   try {
-    const [historicoRes, pendenteRes, enviadoRes, erroRes] = await Promise.all([
-      supabaseAdmin
-        .from('historico_ofertas')
-        .select('id', { count: 'exact', head: true }),
-      supabaseAdmin
-        .from('fila_disparos')
-        .select('id', { count: 'exact', head: true })
-        .eq('status', 'pendente'),
-      supabaseAdmin
-        .from('fila_disparos')
-        .select('id', { count: 'exact', head: true })
-        .eq('status', 'enviado'),
-      supabaseAdmin
-        .from('fila_disparos')
-        .select('id', { count: 'exact', head: true })
-        .eq('status', 'erro'),
-    ]);
+    const [historicoRes, pendenteRes, enviadoRes, erroRes, ultimoEnvioRes] =
+      await Promise.all([
+        supabaseAdmin
+          .from('historico_ofertas')
+          .select('id', { count: 'exact', head: true }),
+        supabaseAdmin
+          .from('fila_disparos')
+          .select('id', { count: 'exact', head: true })
+          .eq('status', 'pendente'),
+        supabaseAdmin
+          .from('fila_disparos')
+          .select('id', { count: 'exact', head: true })
+          .eq('status', 'enviado'),
+        supabaseAdmin
+          .from('fila_disparos')
+          .select('id', { count: 'exact', head: true })
+          .eq('status', 'erro'),
+        supabaseAdmin
+          .from('fila_disparos')
+          .select('enviado_em')
+          .eq('status', 'enviado')
+          .not('enviado_em', 'is', null)
+          .order('enviado_em', { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+      ]);
 
     if (!historicoRes.error) {
       metricas = {
@@ -71,6 +81,7 @@ export async function GET(request: Request) {
         filaPendente: pendenteRes.count ?? 0,
         filaEnviado: enviadoRes.count ?? 0,
         filaErro: erroRes.count ?? 0,
+        ultimoEnvioEm: (ultimoEnvioRes.data?.enviado_em as string | null) ?? null,
         bancoConectado: true,
       };
     }
