@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { SESSION_COOKIE_NAME } from '@/lib/auth';
-import { supabaseAdmin } from '@/lib/supabase';
+import { createFreshSupabaseClient } from '@/lib/supabase';
 
 export async function POST(request: Request) {
   try {
@@ -19,7 +19,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const { data, error } = await supabaseAdmin.auth.signInWithPassword({
+    const authClient = createFreshSupabaseClient();
+    const { data, error } = await authClient.auth.signInWithPassword({
       email,
       password,
     });

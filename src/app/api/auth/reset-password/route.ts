@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { supabaseAdmin } from '@/lib/supabase';
+import { createFreshSupabaseClient, supabaseAdmin } from '@/lib/supabase';
 
 export async function POST(request: Request) {
   try {
@@ -25,7 +25,8 @@ export async function POST(request: Request) {
         userId = data.user.id;
       }
     } else if (body.tokenHash) {
-      const { data, error } = await supabaseAdmin.auth.verifyOtp({
+      const authClient = createFreshSupabaseClient();
+      const { data, error } = await authClient.auth.verifyOtp({
         token_hash: body.tokenHash,
         type: 'recovery',
       });
