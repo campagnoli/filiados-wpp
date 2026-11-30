@@ -3,8 +3,6 @@ import { selecionarTermosDoCiclo } from '@/config/buscas';
 import { isCronAuthorized } from '@/lib/auth';
 import { capturarTodasOfertas } from '@/services/marketplaces';
 
-export const dynamic = 'force-dynamic';
-
 export async function GET(request: Request) {
   if (!isCronAuthorized(request.headers.get('authorization'))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });

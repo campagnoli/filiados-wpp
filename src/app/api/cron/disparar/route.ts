@@ -2,8 +2,6 @@ import { NextResponse } from 'next/server';
 import { isCronAuthorized } from '@/lib/auth';
 import { processarFilaDisparos } from '@/services/ofertas/processarFila';
 
-export const dynamic = 'force-dynamic';
-
 export async function GET(request: Request) {
   if (!isCronAuthorized(request.headers.get('authorization'))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
