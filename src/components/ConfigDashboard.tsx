@@ -71,6 +71,8 @@ interface StatusResponse {
     intervaloDisparoMinutos: number;
     enviarComImagem?: boolean;
     rodapeMensagem?: string;
+    capturaAtiva?: boolean;
+    enviosAtivos?: boolean;
     ultimaCapturaResumo?: UltimaCapturaResumo | null;
     origem: 'supabase' | 'padrao';
   };
@@ -342,6 +344,10 @@ export function ConfigDashboard() {
   const [intervaloDisparoMinutos, setIntervaloDisparoMinutos] = useState(1);
   const [enviarComImagem, setEnviarComImagem] = useState(true);
   const [rodapeMensagem, setRodapeMensagem] = useState('');
+  const [capturaAtiva, setCapturaAtiva] = useState(true);
+  const [enviosAtivos, setEnviosAtivos] = useState(true);
+  const [alterandoPausa, setAlterandoPausa] = useState<'captura' | 'envios' | null>(null);
+  const [erroPausa, setErroPausa] = useState<string | null>(null);
   const [salvandoRegras, setSalvandoRegras] = useState(false);
   const [feedbackRegras, setFeedbackRegras] = useState<{
     tipo: 'ok' | 'erro';
@@ -401,6 +407,12 @@ export function ConfigDashboard() {
     }
     if (typeof json.regras.rodapeMensagem === 'string') {
       setRodapeMensagem(json.regras.rodapeMensagem);
+    }
+    if (typeof json.regras.capturaAtiva === 'boolean') {
+      setCapturaAtiva(json.regras.capturaAtiva);
+    }
+    if (typeof json.regras.enviosAtivos === 'boolean') {
+      setEnviosAtivos(json.regras.enviosAtivos);
     }
   }, []);
 
@@ -701,6 +713,42 @@ export function ConfigDashboard() {
       await carregarWhatsApp();
     } finally {
       setCarregandoWhats(false);
+    }
+  }
+
+  async function alternarPausa(tipo: 'captura' | 'envios') {
+    setAlterandoPausa(tipo);
+    setErroPausa(null);
+
+    const payload =
+      tipo === 'captura'
+        ? { capturaAtiva: !capturaAtiva }
+        : { enviosAtivos: !enviosAtivos };
+
+    try {
+      const res = await fetch('/api/config/pausa', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify(payload),
+      });
+
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setErroPausa(json.error ?? 'Erro ao atualizar estado de pausa.');
+        return;
+      }
+
+      if (tipo === 'captura') {
+        setCapturaAtiva((prev) => !prev);
+      } else {
+        setEnviosAtivos((prev) => !prev);
+      }
+      await carregarStatus();
+    } catch {
+      setErroPausa('Falha de rede ao alterar pausa.');
+    } finally {
+      setAlterandoPausa(null);
     }
   }
 
@@ -1320,9 +1368,100 @@ export function ConfigDashboard() {
       </div>
 
       <main className="mx-auto max-w-6xl px-4 py-5 sm:px-6 sm:py-6">
-        {/* ABA 1: VISÃO GERAL & TESTES */}
+        {/* ABA 1: VISÃO GERAL E TESTES */}
         {abaAtiva === 'visao-geral' && (
           <div className="space-y-6">
+            {/* Controle Rápido de Pausa */}
+            <div className="rounded-xl border border-zinc-200 bg-white p-5 space-y-3">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="flex flex-col justify-between gap-3 rounded-xl border border-zinc-200 bg-zinc-50 p-4 sm:flex-row sm:items-center">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-semibold text-zinc-900">
+                        Captura Automática
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                          capturaAtiva
+                            ? 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20'
+                            : 'bg-red-50 text-red-700 ring-1 ring-inset ring-red-600/20'
+                        }`}
+                      >
+                        {capturaAtiva ? 'Ativa' : 'Pausada'}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-xs text-zinc-500">
+                      {capturaAtiva
+                        ? 'Buscando novas ofertas nos ciclos do cron.'
+                        : 'Cron de captura ignorado até você retomar.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={alterandoPausa !== null}
+                    onClick={() => void alternarPausa('captura')}
+                    className={`w-full shrink-0 rounded-lg px-3.5 py-2 text-xs font-semibold transition sm:w-auto ${
+                      capturaAtiva
+                        ? 'border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                        : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                    } disabled:opacity-50`}
+                  >
+                    {alterandoPausa === 'captura'
+                      ? 'Salvando...'
+                      : capturaAtiva
+                        ? 'Pausar Captura'
+                        : 'Retomar Captura'}
+                  </button>
+                </div>
+
+                <div className="flex flex-col justify-between gap-3 rounded-xl border border-zinc-200 bg-zinc-50 p-4 sm:flex-row sm:items-center">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-semibold text-zinc-900">
+                        Envios no WhatsApp
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                          enviosAtivos
+                            ? 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20'
+                            : 'bg-red-50 text-red-700 ring-1 ring-inset ring-red-600/20'
+                        }`}
+                      >
+                        {enviosAtivos ? 'Ativos' : 'Pausados'}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-xs text-zinc-500">
+                      {enviosAtivos
+                        ? 'Disparando mensagens da fila para o grupo.'
+                        : 'Disparos automáticos parados até você retomar.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={alterandoPausa !== null}
+                    onClick={() => void alternarPausa('envios')}
+                    className={`w-full shrink-0 rounded-lg px-3.5 py-2 text-xs font-semibold transition sm:w-auto ${
+                      enviosAtivos
+                        ? 'border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                        : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                    } disabled:opacity-50`}
+                  >
+                    {alterandoPausa === 'envios'
+                      ? 'Salvando...'
+                      : enviosAtivos
+                        ? 'Pausar Envios'
+                        : 'Retomar Envios'}
+                  </button>
+                </div>
+              </div>
+
+              {erroPausa && (
+                <div className="rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                  {erroPausa}
+                </div>
+              )}
+            </div>
+
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
               <div className="rounded-xl border border-zinc-200 bg-white p-4">
                 <p className="text-xs text-zinc-500">Banco Supabase</p>
@@ -1440,10 +1579,10 @@ export function ConfigDashboard() {
                 <button
                   type="button"
                   disabled={executandoAcao !== null}
-                  onClick={() => void executarRota('/api/cron/capturar')}
+                  onClick={() => void executarRota('/api/cron/capturar?manual=1')}
                   className="w-full rounded-lg bg-zinc-900 px-3.5 py-2 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:opacity-50 sm:w-auto"
                 >
-                  {executandoAcao === '/api/cron/capturar'
+                  {executandoAcao?.startsWith('/api/cron/capturar')
                     ? 'Capturando...'
                     : 'Capturar e Enfileirar'}
                 </button>
@@ -2145,11 +2284,23 @@ export function ConfigDashboard() {
                 >
                   <div>
                     <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <h3 className="text-sm font-semibold text-zinc-900">
-                          {grupo.nome}
-                        </h3>
-                        <p className="text-xs text-zinc-500">
+                      <div className="min-w-0 flex-1">
+                        <input
+                          type="text"
+                          value={grupo.nome}
+                          onChange={(e) =>
+                            setGruposEditaveis((prev) =>
+                              prev.map((g) =>
+                                g.id === grupo.id
+                                  ? { ...g, nome: e.target.value }
+                                  : g,
+                              ),
+                            )
+                          }
+                          aria-label={`Nome do grupo ${grupo.nome}`}
+                          className="w-full rounded-md border border-transparent bg-transparent px-1 py-0.5 text-sm font-semibold text-zinc-900 hover:border-zinc-200 focus:border-zinc-400 focus:bg-white focus:outline-none"
+                        />
+                        <p className="px-1 text-xs text-zinc-500">
                           {grupo.termos.length}{' '}
                           {grupo.termos.length === 1 ? 'item' : 'itens'}
                         </p>

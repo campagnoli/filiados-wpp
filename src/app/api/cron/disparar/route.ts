@@ -20,6 +20,18 @@ export async function GET(request: Request) {
         ? limiteParam
         : config.mensagensPorExecucao;
 
+    if (!ehManual && !config.enviosAtivos) {
+      return NextResponse.json({
+        status: 'ok',
+        pausado: true,
+        mensagem: 'Envios automáticos pausados nas configurações.',
+        processadas: 0,
+        enviadas: 0,
+        falhas: 0,
+        timestamp: new Date().toISOString(),
+      });
+    }
+
     if (!ehManual && config.intervaloDisparoMinutos > 0) {
       const { data: ultimoEnvio } = await supabaseAdmin
         .from('fila_disparos')

@@ -95,6 +95,8 @@ export interface ConfiguracoesAtivas {
   intervaloDisparoMinutos: number;
   enviarComImagem: boolean;
   rodapeMensagem: string;
+  capturaAtiva: boolean;
+  enviosAtivos: boolean;
   proximoIndiceBusca?: number;
   ultimaCapturaResumo: UltimaCapturaResumo | null;
   whatsappTargetJid: string | null;
@@ -306,6 +308,8 @@ export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
     intervaloDisparoMinutos: 1,
     enviarComImagem: true,
     rodapeMensagem: '',
+    capturaAtiva: true,
+    enviosAtivos: true,
     proximoIndiceBusca: undefined,
     ultimaCapturaResumo: null,
     whatsappTargetJid: process.env.EVOLUTION_TARGET_JID?.trim() || null,
@@ -383,6 +387,10 @@ export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
         typeof data.rodape_mensagem === 'string'
           ? data.rodape_mensagem.trim()
           : '',
+      capturaAtiva:
+        typeof data.captura_ativa === 'boolean' ? data.captura_ativa : true,
+      enviosAtivos:
+        typeof data.envios_ativos === 'boolean' ? data.envios_ativos : true,
       proximoIndiceBusca:
         Number.isFinite(proximoIndice) && proximoIndice >= 0
           ? proximoIndice

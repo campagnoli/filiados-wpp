@@ -17,6 +17,22 @@ export async function GET(request: Request) {
     const config = await obterConfiguracoesAtivas();
     const { searchParams } = new URL(request.url);
     const termoParam = searchParams.get('termo')?.trim();
+    const ehManual = searchParams.get('manual') === '1';
+
+    if (!ehManual && !config.capturaAtiva) {
+      return NextResponse.json({
+        status: 'ok',
+        pausado: true,
+        mensagem: 'Captura automática pausada nas configurações.',
+        termos: [],
+        analisadas: 0,
+        novas: 0,
+        quedasDePreco: 0,
+        ignoradas: 0,
+        enfileiradas: 0,
+        timestamp: new Date().toISOString(),
+      });
+    }
 
     const poolDeTermos = config.termosBusca;
     const termos = termoParam
