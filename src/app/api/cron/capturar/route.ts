@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server';
 import { isAdminOrCronAuthorized } from '@/lib/auth';
 import {
   obterConfiguracoesAtivas,
-  obterTermosParaHorario,
   registrarExecucaoCaptura,
   selecionarTermosRotativos,
 } from '@/lib/configuracoes';
@@ -19,13 +18,7 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const termoParam = searchParams.get('termo')?.trim();
 
-    const { termos: termosDaFaixa, faixaAtiva } = obterTermosParaHorario(
-      config.gruposBusca,
-      config.regrasHorario,
-    );
-    const poolDeTermos =
-      termosDaFaixa.length > 0 ? termosDaFaixa : config.termosBusca;
-
+    const poolDeTermos = config.termosBusca;
     const termos = termoParam
       ? [termoParam]
       : selecionarTermosRotativos(
@@ -34,7 +27,10 @@ export async function GET(request: Request) {
           config.proximoIndiceBusca,
         );
 
-    const ofertas = await capturarTodasOfertas(termos, config.descontoMinimoPercentual);
+    const ofertas = await capturarTodasOfertas(
+      termos,
+      config.descontoMinimoPercentual,
+    );
     const resumo = await processarEDeduplicarOfertas(ofertas);
     const timestamp = new Date().toISOString();
 
@@ -52,7 +48,6 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       status: 'ok',
-      faixaHorario: faixaAtiva?.nome ?? 'Padrão (Todos ativos)',
       termos,
       ...resumo,
       timestamp,

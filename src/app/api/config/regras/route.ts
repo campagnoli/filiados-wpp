@@ -15,6 +15,8 @@ interface AtualizarRegrasBody {
   termosPorCiclo?: unknown;
   mensagensPorExecucao?: unknown;
   intervaloDisparoMinutos?: unknown;
+  enviarComImagem?: unknown;
+  rodapeMensagem?: unknown;
 }
 
 export async function PUT(request: Request) {
@@ -47,6 +49,10 @@ export async function PUT(request: Request) {
       body.mensagensPorExecucao !== undefined ? Number(body.mensagensPorExecucao) : 5;
     const intervaloMin =
       body.intervaloDisparoMinutos !== undefined ? Number(body.intervaloDisparoMinutos) : 1;
+    const enviarComImagem =
+      typeof body.enviarComImagem === 'boolean' ? body.enviarComImagem : true;
+    const rodapeMensagem =
+      typeof body.rodapeMensagem === 'string' ? body.rodapeMensagem.trim() : '';
 
     if (termos.length === 0) {
       return NextResponse.json(
@@ -90,6 +96,8 @@ export async function PUT(request: Request) {
       termos_por_ciclo: porCiclo,
       mensagens_por_execucao: msgsPorExecucao,
       intervalo_disparo_minutos: intervaloMin,
+      enviar_com_imagem: enviarComImagem,
+      rodape_mensagem: rodapeMensagem,
       atualizado_em: new Date().toISOString(),
     };
 
@@ -110,6 +118,8 @@ export async function PUT(request: Request) {
         error.message.includes('configuracoes_sistema') ||
         error.message.includes('grupos_busca') ||
         error.message.includes('regras_horario') ||
+        error.message.includes('enviar_com_imagem') ||
+        error.message.includes('rodape_mensagem') ||
         error.message.includes('mensagens_por_execucao') ||
         error.message.includes('intervalo_disparo_minutos') ||
         error.code === '42P01' ||
@@ -119,7 +129,7 @@ export async function PUT(request: Request) {
       return NextResponse.json(
         {
           error: tabelaAusente
-            ? 'Execute as migrations 002 a 007 no SQL Editor do Supabase.'
+            ? 'Execute as migrations 002 a 008 no SQL Editor do Supabase.'
             : error.message,
         },
         { status: tabelaAusente ? 400 : 500 },
@@ -136,6 +146,8 @@ export async function PUT(request: Request) {
         termosPorCiclo: porCiclo,
         mensagensPorExecucao: msgsPorExecucao,
         intervaloDisparoMinutos: intervaloMin,
+        enviarComImagem,
+        rodapeMensagem,
         origem: 'supabase',
       },
     });

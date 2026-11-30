@@ -69,6 +69,8 @@ interface StatusResponse {
     termosPorCiclo: number;
     mensagensPorExecucao: number;
     intervaloDisparoMinutos: number;
+    enviarComImagem?: boolean;
+    rodapeMensagem?: string;
     ultimaCapturaResumo?: UltimaCapturaResumo | null;
     origem: 'supabase' | 'padrao';
   };
@@ -101,8 +103,8 @@ interface ResultadoTeste {
 const ABAS: Array<{ id: AbaId; label: string }> = [
   { id: 'visao-geral', label: 'Visão Geral' },
   { id: 'fila', label: 'Fila de Disparos' },
-  { id: 'conexoes', label: 'Conexões & WhatsApp' },
-  { id: 'cadencia', label: 'Cadência' },
+  { id: 'conexoes', label: 'Conexões e WhatsApp' },
+  { id: 'cadencia', label: 'Cadência e Mensagem' },
   { id: 'busca', label: 'Grupos de Busca' },
   { id: 'desconto', label: '% Desconto' },
   { id: 'cron', label: 'Cron Job' },
@@ -295,13 +297,13 @@ export function ConfigDashboard() {
   const [gruposEditaveis, setGruposEditaveis] = useState<GrupoBusca[]>([
     {
       id: 'coisas-para-casa',
-      nome: 'Coisas para casa',
+      nome: 'Casa e Decoração',
       ativo: true,
       termos: ['roupa de cama', 'jogo de panelas', 'air fryer', 'aspirador robo', 'organizador'],
     },
     {
       id: 'coisas-para-pets',
-      nome: 'Coisas para pets',
+      nome: 'Mundo Pet',
       ativo: true,
       termos: ['racao cachorro', 'racao gato', 'arranhador gato', 'cama pet', 'brinquedo cachorro'],
     },
@@ -338,6 +340,8 @@ export function ConfigDashboard() {
   const [descontoMinimo, setDescontoMinimo] = useState(15);
   const [mensagensPorExecucao, setMensagensPorExecucao] = useState(5);
   const [intervaloDisparoMinutos, setIntervaloDisparoMinutos] = useState(1);
+  const [enviarComImagem, setEnviarComImagem] = useState(true);
+  const [rodapeMensagem, setRodapeMensagem] = useState('');
   const [salvandoRegras, setSalvandoRegras] = useState(false);
   const [feedbackRegras, setFeedbackRegras] = useState<{
     tipo: 'ok' | 'erro';
@@ -392,6 +396,12 @@ export function ConfigDashboard() {
     setDescontoMinimo(json.regras.descontoMinimoPercentual);
     setMensagensPorExecucao(json.regras.mensagensPorExecucao);
     setIntervaloDisparoMinutos(json.regras.intervaloDisparoMinutos);
+    if (typeof json.regras.enviarComImagem === 'boolean') {
+      setEnviarComImagem(json.regras.enviarComImagem);
+    }
+    if (typeof json.regras.rodapeMensagem === 'string') {
+      setRodapeMensagem(json.regras.rodapeMensagem);
+    }
   }, []);
 
   const carregarStatus = useCallback(async () => {
@@ -873,6 +883,8 @@ export function ConfigDashboard() {
           termosPorCiclo,
           mensagensPorExecucao,
           intervaloDisparoMinutos,
+          enviarComImagem,
+          rodapeMensagem,
         }),
       });
 
@@ -900,6 +912,12 @@ export function ConfigDashboard() {
         setDescontoMinimo(json.regras.descontoMinimoPercentual);
         setMensagensPorExecucao(json.regras.mensagensPorExecucao);
         setIntervaloDisparoMinutos(json.regras.intervaloDisparoMinutos);
+        if (typeof json.regras.enviarComImagem === 'boolean') {
+          setEnviarComImagem(json.regras.enviarComImagem);
+        }
+        if (typeof json.regras.rodapeMensagem === 'string') {
+          setRodapeMensagem(json.regras.rodapeMensagem);
+        }
       }
 
       setFeedbackRegras({
@@ -1235,7 +1253,7 @@ export function ConfigDashboard() {
             />
             <div className="min-w-0">
               <h1 className="truncate text-base font-semibold tracking-tight text-zinc-900 sm:text-lg">
-                Filiados WPP — Configurações &amp; Fila
+                Filiados WPP — Configurações e Fila
               </h1>
               <p className="truncate text-xs text-zinc-500">
                 Conectado como <strong className="text-zinc-700">{usuarioLogado.email}</strong> (Admin)
@@ -1614,7 +1632,7 @@ export function ConfigDashboard() {
                     : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
                 }`}
               >
-                WhatsApp &amp; QR Code
+                WhatsApp e QR Code
               </button>
               <button
                 type="button"
@@ -1625,7 +1643,7 @@ export function ConfigDashboard() {
                     : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
                 }`}
               >
-                Variáveis &amp; Integrações
+                Variáveis e Integrações
               </button>
             </div>
 
@@ -1969,6 +1987,50 @@ export function ConfigDashboard() {
               </div>
             </div>
 
+            <div className="rounded-lg border border-zinc-200 bg-white p-4 space-y-4">
+              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                <div>
+                  <p className="text-sm font-medium text-zinc-800">
+                    Enviar mensagens com imagem do produto
+                  </p>
+                  <p className="text-xs text-zinc-500">
+                    Desative para enviar apenas texto (mais rápido e limpo no grupo).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEnviarComImagem((prev) => !prev)}
+                  className={`w-fit rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                    enviarComImagem
+                      ? 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20'
+                      : 'bg-zinc-200 text-zinc-700'
+                  }`}
+                >
+                  {enviarComImagem ? 'Com imagem (Ativo)' : 'Somente texto'}
+                </button>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="rodape-mensagem"
+                  className="block text-sm font-medium text-zinc-800"
+                >
+                  Rodapé personalizado (opcional)
+                </label>
+                <p className="mt-0.5 text-xs text-zinc-500">
+                  Texto adicionado automaticamente ao final de cada oferta enviada no WhatsApp.
+                </p>
+                <input
+                  id="rodape-mensagem"
+                  type="text"
+                  value={rodapeMensagem}
+                  onChange={(e) => setRodapeMensagem(e.target.value)}
+                  placeholder="Ex.: ⚡ Preço sujeito a alteração sem aviso prévio!"
+                  className="mt-2 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                />
+              </div>
+            </div>
+
             <div className="rounded-lg border border-zinc-200 bg-white p-4 text-xs text-zinc-600 space-y-1">
               <p className="font-semibold text-zinc-800">Resumo da regra configurada:</p>
               <p>
@@ -1977,8 +2039,8 @@ export function ConfigDashboard() {
                   {intervaloDisparoMinutos === 0
                     ? 'chamada do cron'
                     : `${intervaloDisparoMinutos} minuto(s)`}
-                </strong>
-                .
+                </strong>{' '}
+                ({enviarComImagem ? 'com foto' : 'somente texto'}).
               </p>
             </div>
 
@@ -2020,7 +2082,7 @@ export function ConfigDashboard() {
                     : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
                 }`}
               >
-                Grupos &amp; Itens
+                Grupos e Itens
               </button>
               <button
                 type="button"
@@ -2031,7 +2093,7 @@ export function ConfigDashboard() {
                     : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
                 }`}
               >
-                Horários do Dia
+                Horários de Envio
               </button>
             </div>
 
@@ -2228,10 +2290,10 @@ export function ConfigDashboard() {
                   <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
                     <div>
                       <h2 className="text-base font-semibold text-zinc-900">
-                        Programação por Horário do Dia (Horário de Brasília)
+                        Programação de Envios no WhatsApp (Horário de Brasília)
                       </h2>
                       <p className="mt-1 text-sm text-zinc-500">
-                        Defina quais grupos de busca rodam em cada período. Quando mais de um grupo é marcado na mesma faixa, o sistema alterna entre eles automaticamente.
+                        A captura continua coletando ofertas de todos os grupos ativos. Aqui você define quais grupos serão enviados no WhatsApp em cada horário (marcando mais de um, o envio alterna entre eles).
                       </p>
                     </div>
                     <button

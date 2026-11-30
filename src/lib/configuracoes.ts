@@ -51,7 +51,7 @@ export const REGRAS_HORARIO_PADRAO: RegraHorario[] = [
 export const GRUPOS_BUSCA_PADRAO: GrupoBusca[] = [
   {
     id: 'coisas-para-casa',
-    nome: 'Coisas para casa',
+    nome: 'Casa e Decoração',
     ativo: true,
     termos: [
       'roupa de cama',
@@ -63,7 +63,7 @@ export const GRUPOS_BUSCA_PADRAO: GrupoBusca[] = [
   },
   {
     id: 'coisas-para-pets',
-    nome: 'Coisas para pets',
+    nome: 'Mundo Pet',
     ativo: true,
     termos: [
       'racao cachorro',
@@ -93,6 +93,8 @@ export interface ConfiguracoesAtivas {
   termosPorCiclo: number;
   mensagensPorExecucao: number;
   intervaloDisparoMinutos: number;
+  enviarComImagem: boolean;
+  rodapeMensagem: string;
   proximoIndiceBusca?: number;
   ultimaCapturaResumo: UltimaCapturaResumo | null;
   whatsappTargetJid: string | null;
@@ -205,34 +207,40 @@ function horarioPertenceAFaixa(hora: number, inicio: number, fim: number): boole
   return hora >= inicio || hora <= fim;
 }
 
+export function obterFaixaAtivaBrasilia(
+  regrasHorario: RegraHorario[],
+  horaAtual = obterHoraAtualBrasilia(),
+): RegraHorario | null {
+  const faixasAtivas = regrasHorario.filter((r) => r.ativo);
+  return (
+    faixasAtivas.find((r) =>
+      horarioPertenceAFaixa(horaAtual, r.horaInicio, r.horaFim),
+    ) ?? null
+  );
+}
+
 /**
- * Retorna os termos ativos para a faixa de horário atual (Brasília),
- * com fallback para todos os grupos ativos caso nenhuma faixa corresponda.
+ * Retorna os grupos ativos permitidos para a faixa de horário atual (Brasília).
  */
-export function obterTermosParaHorario(
+export function obterGruposParaHorarioEnvio(
   gruposBusca: GrupoBusca[],
   regrasHorario: RegraHorario[],
   horaAtual = obterHoraAtualBrasilia(),
-): { termos: string[]; faixaAtiva: RegraHorario | null } {
-  const faixasAtivas = regrasHorario.filter((r) => r.ativo);
-  const faixaCorrespondente =
-    faixasAtivas.find((r) =>
-      horarioPertenceAFaixa(horaAtual, r.horaInicio, r.horaFim),
-    ) ?? null;
+): { grupos: GrupoBusca[]; faixaAtiva: RegraHorario | null } {
+  const faixaAtiva = obterFaixaAtivaBrasilia(regrasHorario, horaAtual);
 
-  if (faixaCorrespondente && faixaCorrespondente.grupoIds.length > 0) {
+  if (faixaAtiva && faixaAtiva.grupoIds.length > 0) {
     const gruposDaFaixa = gruposBusca.filter(
-      (g) => g.ativo && faixaCorrespondente.grupoIds.includes(g.id),
+      (g) => g.ativo && faixaAtiva.grupoIds.includes(g.id),
     );
-    const termosDaFaixa = achatarTermosAtivos(gruposDaFaixa);
-    if (termosDaFaixa.length > 0) {
-      return { termos: termosDaFaixa, faixaAtiva: faixaCorrespondente };
+    if (gruposDaFaixa.length > 0) {
+      return { grupos: gruposDaFaixa, faixaAtiva };
     }
   }
 
   return {
-    termos: achatarTermosAtivos(gruposBusca),
-    faixaAtiva: faixaCorrespondente,
+    grupos: gruposBusca.filter((g) => g.ativo),
+    faixaAtiva,
   };
 }
 
@@ -296,6 +304,8 @@ export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
     termosPorCiclo: 2,
     mensagensPorExecucao: 5,
     intervaloDisparoMinutos: 1,
+    enviarComImagem: true,
+    rodapeMensagem: '',
     proximoIndiceBusca: undefined,
     ultimaCapturaResumo: null,
     whatsappTargetJid: process.env.EVOLUTION_TARGET_JID?.trim() || null,
@@ -365,6 +375,14 @@ export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
         Number.isFinite(intervaloMin) && intervaloMin >= 0 && intervaloMin <= 60
           ? intervaloMin
           : 1,
+      enviarComImagem:
+        typeof data.enviar_com_imagem === 'boolean'
+          ? data.enviar_com_imagem
+          : true,
+      rodapeMensagem:
+        typeof data.rodape_mensagem === 'string'
+          ? data.rodape_mensagem.trim()
+          : '',
       proximoIndiceBusca:
         Number.isFinite(proximoIndice) && proximoIndice >= 0
           ? proximoIndice

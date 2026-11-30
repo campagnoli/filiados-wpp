@@ -1,4 +1,8 @@
-import { obterConfiguracoesAtivas } from '@/lib/configuracoes';
+import {
+  obterConfiguracoesAtivas,
+  obterGruposParaHorarioEnvio,
+  type GrupoBusca,
+} from '@/lib/configuracoes';
 import { supabaseAdmin } from '@/lib/supabase';
 import { enviarMensagemWhatsApp } from '@/services/disparadores/whatsapp';
 import type { FilaDisparoRow } from '@/types/ofertas';
@@ -7,48 +11,128 @@ const MAX_TENTATIVAS = 3;
 const INTERVALO_ENTRE_MENSAGENS_MS = 1500;
 
 export interface ResumoProcessamentoFila {
+  faixaHorario: string;
   processadas: number;
   enviadas: number;
   falhas: number;
+}
+
+interface FilaComTitulo extends FilaDisparoRow {
+  historico_ofertas?: { titulo?: string } | null;
 }
 
 function aguardar(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function normalizarTexto(texto: string): string {
+  return texto
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+function itemPertenceAoGrupo(item: FilaComTitulo, grupo: GrupoBusca): boolean {
+  const textoBase = normalizarTexto(
+    `${item.historico_ofertas?.titulo ?? ''} ${item.mensagem_formatada}`,
+  );
+  return grupo.termos.some((termo) => {
+    const palavras = normalizarTexto(termo)
+      .split(/\s+/)
+      .filter((p) => p.length >= 3);
+    if (palavras.length === 0) return false;
+    return palavras.every((p) => textoBase.includes(p));
+  });
+}
+
+function selecionarLotePorHorario(
+  pendentes: FilaComTitulo[],
+  gruposPermitidos: GrupoBusca[],
+  limite: number,
+): FilaComTitulo[] {
+  if (gruposPermitidos.length === 0) {
+    return pendentes.slice(0, limite);
+  }
+
+  const buckets = gruposPermitidos.map((grupo) =>
+    pendentes.filter((item) => itemPertenceAoGrupo(item, grupo)),
+  );
+
+  const selecionados: FilaComTitulo[] = [];
+  const idsUsados = new Set<number>();
+  let idx = 0;
+
+  while (selecionados.length < limite) {
+    let adicionouNaRodada = false;
+    for (const bucket of buckets) {
+      if (idx < bucket.length) {
+        const candidato = bucket[idx];
+        if (!idsUsados.has(candidato.id)) {
+          idsUsados.add(candidato.id);
+          selecionados.push(candidato);
+          if (selecionados.length >= limite) break;
+        }
+        adicionouNaRodada = true;
+      }
+    }
+    if (!adicionouNaRodada) break;
+    idx += 1;
+  }
+
+  return selecionados;
+}
+
 /**
- * Consome um lote da fila_disparos com status 'pendente' e envia via WhatsApp.
+ * Consome um lote da fila_disparos com status 'pendente', respeitando a programação
+ * de grupos por horário do dia, e envia via WhatsApp.
  */
 export async function processarFilaDisparos(
   limite = 5,
 ): Promise<ResumoProcessamentoFila> {
   const limiteSeguro = Math.max(1, Math.min(limite, 15));
+  const config = await obterConfiguracoesAtivas();
+  const { grupos: gruposPermitidos, faixaAtiva } = obterGruposParaHorarioEnvio(
+    config.gruposBusca,
+    config.regrasHorario,
+  );
+  const nomeFaixa = faixaAtiva?.nome ?? 'Todos os grupos';
 
   const { data, error } = await supabaseAdmin
     .from('fila_disparos')
-    .select('*')
+    .select('*, historico_ofertas(titulo)')
     .eq('status', 'pendente')
     .order('criado_em', { ascending: true })
-    .limit(limiteSeguro);
+    .limit(60);
 
   if (error) {
     throw new Error(`Erro ao buscar fila_disparos: ${error.message}`);
   }
 
-  const pendentes = (data ?? []) as FilaDisparoRow[];
-  if (pendentes.length === 0) {
-    return { processadas: 0, enviadas: 0, falhas: 0 };
+  const pendentes = (data ?? []) as FilaComTitulo[];
+  const lote = selecionarLotePorHorario(pendentes, gruposPermitidos, limiteSeguro);
+
+  if (lote.length === 0) {
+    return {
+      faixaHorario: nomeFaixa,
+      processadas: 0,
+      enviadas: 0,
+      falhas: 0,
+    };
   }
 
-  const config = await obterConfiguracoesAtivas();
   let enviadas = 0;
   let falhas = 0;
 
-  for (let i = 0; i < pendentes.length; i++) {
-    const item = pendentes[i];
+  for (let i = 0; i < lote.length; i++) {
+    const item = lote[i];
+    const mensagemFinal = config.rodapeMensagem
+      ? `${item.mensagem_formatada}\n\n${config.rodapeMensagem}`
+      : item.mensagem_formatada;
+    const imagemFinal = config.enviarComImagem ? item.imagem_url : null;
+
     const resultado = await enviarMensagemWhatsApp(
-      item.mensagem_formatada,
-      item.imagem_url,
+      mensagemFinal,
+      imagemFinal,
       config.whatsappTargetJid,
     );
 
@@ -78,13 +162,14 @@ export async function processarFilaDisparos(
         .eq('id', item.id);
     }
 
-    if (i < pendentes.length - 1) {
+    if (i < lote.length - 1) {
       await aguardar(INTERVALO_ENTRE_MENSAGENS_MS);
     }
   }
 
   return {
-    processadas: pendentes.length,
+    faixaHorario: nomeFaixa,
+    processadas: lote.length,
     enviadas,
     falhas,
   };
