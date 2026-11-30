@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import type { GrupoBusca } from '@/lib/configuracoes';
+import type { GrupoBusca, UltimaCapturaResumo } from '@/lib/configuracoes';
 import type { StatusDisparo } from '@/types/ofertas';
 
 type AbaId =
@@ -47,6 +47,7 @@ interface StatusResponse {
     termosPorCiclo: number;
     mensagensPorExecucao: number;
     intervaloDisparoMinutos: number;
+    ultimaCapturaResumo?: UltimaCapturaResumo | null;
     origem: 'supabase' | 'padrao';
   };
 }
@@ -960,6 +961,31 @@ export function ConfigDashboard() {
                 </p>
               </div>
             </div>
+
+            {statusData?.regras.ultimaCapturaResumo && (
+              <div className="rounded-xl border border-zinc-200 bg-white px-5 py-3.5 text-xs text-zinc-600">
+                <span className="font-semibold text-zinc-900">
+                  Última captura registrada (
+                  {new Date(
+                    statusData.regras.ultimaCapturaResumo.executadoEm,
+                  ).toLocaleString('pt-BR')}
+                  ):
+                </span>{' '}
+                termos{' '}
+                <span className="font-mono text-zinc-800">
+                  {statusData.regras.ultimaCapturaResumo.termos.join(', ')}
+                </span>{' '}
+                · {statusData.regras.ultimaCapturaResumo.analisadas} analisadas ·{' '}
+                <strong className="text-emerald-700">
+                  {statusData.regras.ultimaCapturaResumo.novas} novas
+                </strong>{' '}
+                · {statusData.regras.ultimaCapturaResumo.quedasDePreco} quedas ·{' '}
+                {statusData.regras.ultimaCapturaResumo.ignoradas} já conhecidas ·{' '}
+                <strong>
+                  {statusData.regras.ultimaCapturaResumo.enfileiradas} enfileiradas
+                </strong>
+              </div>
+            )}
 
             <div className="rounded-xl border border-zinc-200 bg-white p-6">
               <h2 className="text-base font-semibold text-zinc-900">

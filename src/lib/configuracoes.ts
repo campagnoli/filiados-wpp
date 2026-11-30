@@ -39,6 +39,16 @@ export const GRUPOS_BUSCA_PADRAO: GrupoBusca[] = [
   },
 ];
 
+export interface UltimaCapturaResumo {
+  executadoEm: string;
+  termos: string[];
+  analisadas: number;
+  novas: number;
+  quedasDePreco: number;
+  ignoradas: number;
+  enfileiradas: number;
+}
+
 export interface ConfiguracoesAtivas {
   gruposBusca: GrupoBusca[];
   termosBusca: string[];
@@ -46,6 +56,8 @@ export interface ConfiguracoesAtivas {
   termosPorCiclo: number;
   mensagensPorExecucao: number;
   intervaloDisparoMinutos: number;
+  proximoIndiceBusca: number;
+  ultimaCapturaResumo: UltimaCapturaResumo | null;
   origem: 'supabase' | 'padrao';
 }
 
@@ -95,11 +107,12 @@ export function achatarTermosAtivos(grupos: GrupoBusca[]): string[] {
 }
 
 /**
- * Seleciona termos rotativos a partir de uma lista configurável com base no minuto atual.
+ * Seleciona termos rotativos a partir de um cursor persistente (ou timestamp em segundos como fallback).
  */
 export function selecionarTermosRotativos(
   termos: readonly string[],
   quantidade = 2,
+  indiceInicial?: number,
 ): string[] {
   if (quantidade <= 0 || termos.length === 0) {
     return [];
@@ -109,8 +122,12 @@ export function selecionarTermosRotativos(
     return [...termos];
   }
 
-  const minutoAtual = new Date().getMinutes();
-  const inicio = (minutoAtual * quantidade) % termos.length;
+  const base =
+    typeof indiceInicial === 'number' && Number.isFinite(indiceInicial) && indiceInicial >= 0
+      ? Math.floor(indiceInicial)
+      : Math.floor(Date.now() / 1000);
+
+  const inicio = base % termos.length;
   const selecionados: string[] = [];
 
   for (let i = 0; i < quantidade; i++) {
@@ -118,6 +135,23 @@ export function selecionarTermosRotativos(
   }
 
   return selecionados;
+}
+
+export async function registrarExecucaoCaptura(
+  proximoIndice: number,
+  resumo: UltimaCapturaResumo,
+): Promise<void> {
+  try {
+    await supabaseAdmin
+      .from('configuracoes_sistema')
+      .update({
+        proximo_indice_busca: proximoIndice,
+        ultima_captura_resumo: resumo,
+      })
+      .eq('id', 1);
+  } catch {
+    // Silencioso caso a migration 005 ainda não tenha sido executada
+  }
 }
 
 /**
@@ -131,6 +165,8 @@ export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
     termosPorCiclo: 2,
     mensagensPorExecucao: 5,
     intervaloDisparoMinutos: 1,
+    proximoIndiceBusca: 0,
+    ultimaCapturaResumo: null,
     origem: 'padrao',
   };
 
@@ -165,6 +201,11 @@ export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
     const porCiclo = Number(data.termos_por_ciclo);
     const msgsPorExecucao = Number(data.mensagens_por_execucao);
     const intervaloMin = Number(data.intervalo_disparo_minutos);
+    const proximoIndice = Number(data.proximo_indice_busca);
+    const ultimaCapturaResumo =
+      data.ultima_captura_resumo && typeof data.ultima_captura_resumo === 'object'
+        ? (data.ultima_captura_resumo as UltimaCapturaResumo)
+        : null;
 
     return {
       gruposBusca,
@@ -183,6 +224,9 @@ export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
         Number.isFinite(intervaloMin) && intervaloMin >= 0 && intervaloMin <= 60
           ? intervaloMin
           : 1,
+      proximoIndiceBusca:
+        Number.isFinite(proximoIndice) && proximoIndice >= 0 ? proximoIndice : 0,
+      ultimaCapturaResumo,
       origem: 'supabase',
     };
   } catch {

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { isAdminOrCronAuthorized } from '@/lib/auth';
 import {
   obterConfiguracoesAtivas,
+  registrarExecucaoCaptura,
   selecionarTermosRotativos,
 } from '@/lib/configuracoes';
 import { capturarTodasOfertas } from '@/services/marketplaces';
@@ -16,18 +17,35 @@ export async function GET(request: Request) {
     const config = await obterConfiguracoesAtivas();
     const { searchParams } = new URL(request.url);
     const termoParam = searchParams.get('termo')?.trim();
+
     const termos = termoParam
       ? [termoParam]
-      : selecionarTermosRotativos(config.termosBusca, config.termosPorCiclo);
+      : selecionarTermosRotativos(
+          config.termosBusca,
+          config.termosPorCiclo,
+          config.proximoIndiceBusca,
+        );
 
     const ofertas = await capturarTodasOfertas(termos, config.descontoMinimoPercentual);
     const resumo = await processarEDeduplicarOfertas(ofertas);
+    const timestamp = new Date().toISOString();
+
+    const totalTermos = Math.max(1, config.termosBusca.length);
+    const proximoIndice = termoParam
+      ? config.proximoIndiceBusca
+      : (config.proximoIndiceBusca + termos.length) % totalTermos;
+
+    await registrarExecucaoCaptura(proximoIndice, {
+      executadoEm: timestamp,
+      termos,
+      ...resumo,
+    });
 
     return NextResponse.json({
       status: 'ok',
       termos,
       ...resumo,
-      timestamp: new Date().toISOString(),
+      timestamp,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Erro interno';
