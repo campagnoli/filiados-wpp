@@ -5,13 +5,93 @@ import {
 } from '@/config/buscas';
 import { supabaseAdmin } from '@/lib/supabase';
 
+export interface GrupoBusca {
+  id: string;
+  nome: string;
+  ativo: boolean;
+  termos: string[];
+}
+
+export const GRUPOS_BUSCA_PADRAO: GrupoBusca[] = [
+  {
+    id: 'coisas-para-casa',
+    nome: 'Coisas para casa',
+    ativo: true,
+    termos: [
+      'roupa de cama',
+      'jogo de panelas',
+      'air fryer',
+      'aspirador robo',
+      'organizador',
+    ],
+  },
+  {
+    id: 'coisas-para-pets',
+    nome: 'Coisas para pets',
+    ativo: true,
+    termos: [
+      'racao cachorro',
+      'racao gato',
+      'arranhador gato',
+      'cama pet',
+      'brinquedo cachorro',
+    ],
+  },
+];
+
 export interface ConfiguracoesAtivas {
+  gruposBusca: GrupoBusca[];
   termosBusca: string[];
   descontoMinimoPercentual: number;
   termosPorCiclo: number;
   mensagensPorExecucao: number;
   intervaloDisparoMinutos: number;
   origem: 'supabase' | 'padrao';
+}
+
+export function normalizarGruposBusca(raw: unknown): GrupoBusca[] {
+  if (!Array.isArray(raw)) return [];
+
+  const grupos: GrupoBusca[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const nome = typeof obj.nome === 'string' ? obj.nome.trim() : '';
+    if (!nome) continue;
+
+    const id =
+      typeof obj.id === 'string' && obj.id.trim()
+        ? obj.id.trim()
+        : nome
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-|-$/g, '');
+
+    const ativo = typeof obj.ativo === 'boolean' ? obj.ativo : true;
+    const termos = Array.isArray(obj.termos)
+      ? Array.from(
+          new Set(obj.termos.map((t) => String(t).trim()).filter(Boolean)),
+        )
+      : [];
+
+    grupos.push({ id, nome, ativo, termos });
+  }
+
+  return grupos;
+}
+
+export function achatarTermosAtivos(grupos: GrupoBusca[]): string[] {
+  const termos = new Set<string>();
+  for (const grupo of grupos) {
+    if (!grupo.ativo) continue;
+    for (const termo of grupo.termos) {
+      const limpo = termo.trim();
+      if (limpo) termos.add(limpo);
+    }
+  }
+  return Array.from(termos);
 }
 
 /**
@@ -41,10 +121,19 @@ export function selecionarTermosRotativos(
 }
 
 /**
- * Lê as configurações dinâmicas do Supabase, com fallback seguro para src/config/buscas.ts
- * caso a migration 002_configuracoes.sql ainda não tenha sido executada.
+ * Lê as configurações dinâmicas do Supabase, com fallback seguro para os valores padrão.
  */
 export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
+  const fallback: ConfiguracoesAtivas = {
+    gruposBusca: GRUPOS_BUSCA_PADRAO,
+    termosBusca: achatarTermosAtivos(GRUPOS_BUSCA_PADRAO),
+    descontoMinimoPercentual: DESCONTO_MINIMO_PERCENTUAL,
+    termosPorCiclo: 2,
+    mensagensPorExecucao: 5,
+    intervaloDisparoMinutos: 1,
+    origem: 'padrao',
+  };
+
   try {
     const { data, error } = await supabaseAdmin
       .from('configuracoes_sistema')
@@ -53,19 +142,24 @@ export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
       .maybeSingle();
 
     if (error || !data) {
-      return {
-        termosBusca: [...TERMOS_BUSCA],
-        descontoMinimoPercentual: DESCONTO_MINIMO_PERCENTUAL,
-        termosPorCiclo: 2,
-        mensagensPorExecucao: 5,
-        intervaloDisparoMinutos: 1,
-        origem: 'padrao',
-      };
+      return fallback;
     }
 
-    const termos = Array.isArray(data.termos_busca)
+    const gruposDoBanco = normalizarGruposBusca(data.grupos_busca);
+    const termosLegacy = Array.isArray(data.termos_busca)
       ? data.termos_busca.map((t: unknown) => String(t).trim()).filter(Boolean)
       : [...TERMOS_BUSCA];
+
+    const gruposBusca =
+      gruposDoBanco.length > 0 ? gruposDoBanco : GRUPOS_BUSCA_PADRAO;
+
+    const termosAtivosDosGrupos = achatarTermosAtivos(gruposBusca);
+    const termosBusca =
+      gruposDoBanco.length > 0
+        ? termosAtivosDosGrupos
+        : termosLegacy.length > 0
+          ? termosLegacy
+          : fallback.termosBusca;
 
     const desconto = Number(data.desconto_minimo_percentual);
     const porCiclo = Number(data.termos_por_ciclo);
@@ -73,7 +167,8 @@ export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
     const intervaloMin = Number(data.intervalo_disparo_minutos);
 
     return {
-      termosBusca: termos.length > 0 ? termos : [...TERMOS_BUSCA],
+      gruposBusca,
+      termosBusca,
       descontoMinimoPercentual:
         Number.isFinite(desconto) && desconto >= 1 && desconto <= 95
           ? desconto
@@ -91,14 +186,7 @@ export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
       origem: 'supabase',
     };
   } catch {
-    return {
-      termosBusca: [...TERMOS_BUSCA],
-      descontoMinimoPercentual: DESCONTO_MINIMO_PERCENTUAL,
-      termosPorCiclo: 2,
-      mensagensPorExecucao: 5,
-      intervaloDisparoMinutos: 1,
-      origem: 'padrao',
-    };
+    return fallback;
   }
 }
 

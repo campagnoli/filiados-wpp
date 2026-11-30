@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import type { GrupoBusca } from '@/lib/configuracoes';
 import type { StatusDisparo } from '@/types/ofertas';
 
 type AbaId = 'visao-geral' | 'fila' | 'cadencia' | 'busca' | 'desconto' | 'conexoes' | 'cron';
@@ -20,9 +21,11 @@ interface StatusResponse {
     filaEnviado: number;
     filaErro: number;
     ultimoEnvioEm: string | null;
+    ultimaCapturaEm: string | null;
     bancoConectado: boolean;
   };
   regras: {
+    gruposBusca: GrupoBusca[];
     descontoMinimoPercentual: number;
     termosBusca: string[];
     termosPorCiclo: number;
@@ -187,18 +190,23 @@ export function ConfigDashboard() {
   const [removendoId, setRemovendoId] = useState<number | null>(null);
   const [mensagemFila, setMensagemFila] = useState<string | null>(null);
 
-  // Regras editáveis (Busca & Desconto)
-  const [termosEditaveis, setTermosEditaveis] = useState<string[]>([
-    'smart tv',
-    'fone bluetooth',
-    'air fryer',
-    'ssd',
-    'aspirador robo',
-    'notebook',
-    'monitor gamer',
-    'cafeteira expresso',
+  // Regras editáveis (Grupos de Busca, Cadência & Desconto)
+  const [gruposEditaveis, setGruposEditaveis] = useState<GrupoBusca[]>([
+    {
+      id: 'coisas-para-casa',
+      nome: 'Coisas para casa',
+      ativo: true,
+      termos: ['roupa de cama', 'jogo de panelas', 'air fryer', 'aspirador robo', 'organizador'],
+    },
+    {
+      id: 'coisas-para-pets',
+      nome: 'Coisas para pets',
+      ativo: true,
+      termos: ['racao cachorro', 'racao gato', 'arranhador gato', 'cama pet', 'brinquedo cachorro'],
+    },
   ]);
-  const [novoTermo, setNovoTermo] = useState('');
+  const [novoGrupoNome, setNovoGrupoNome] = useState('');
+  const [novosTermosPorGrupo, setNovosTermosPorGrupo] = useState<Record<string, string>>({});
   const [termosPorCiclo, setTermosPorCiclo] = useState(2);
   const [descontoMinimo, setDescontoMinimo] = useState(15);
   const [mensagensPorExecucao, setMensagensPorExecucao] = useState(5);
@@ -219,7 +227,9 @@ export function ConfigDashboard() {
 
   const aplicarStatus = useCallback((json: StatusResponse) => {
     setStatusData(json);
-    setTermosEditaveis(json.regras.termosBusca);
+    if (Array.isArray(json.regras.gruposBusca) && json.regras.gruposBusca.length > 0) {
+      setGruposEditaveis(json.regras.gruposBusca);
+    }
     setTermosPorCiclo(json.regras.termosPorCiclo);
     setDescontoMinimo(json.regras.descontoMinimoPercentual);
     setMensagensPorExecucao(json.regras.mensagensPorExecucao);
@@ -410,18 +420,66 @@ export function ConfigDashboard() {
     }
   }
 
-  function adicionarTermo() {
-    const limpo = novoTermo.trim().toLowerCase();
-    if (!limpo) return;
-    if (!termosEditaveis.includes(limpo)) {
-      setTermosEditaveis((prev) => [...prev, limpo]);
-    }
-    setNovoTermo('');
+  function criarSlugGrupo(nome: string): string {
+    return nome
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
   }
 
-  function removerTermo(termo: string) {
-    setTermosEditaveis((prev) => prev.filter((t) => t !== termo));
+  function adicionarGrupo() {
+    const nome = novoGrupoNome.trim();
+    if (!nome) return;
+    const baseId = criarSlugGrupo(nome) || 'grupo';
+    const idUnico = gruposEditaveis.some((g) => g.id === baseId)
+      ? `${baseId}-${Date.now()}`
+      : baseId;
+
+    setGruposEditaveis((prev) => [
+      ...prev,
+      { id: idUnico, nome, ativo: true, termos: [] },
+    ]);
+    setNovoGrupoNome('');
   }
+
+  function alternarGrupoAtivo(grupoId: string) {
+    setGruposEditaveis((prev) =>
+      prev.map((g) => (g.id === grupoId ? { ...g, ativo: !g.ativo } : g)),
+    );
+  }
+
+  function excluirGrupo(grupoId: string) {
+    setGruposEditaveis((prev) => prev.filter((g) => g.id !== grupoId));
+  }
+
+  function adicionarTermoAoGrupo(grupoId: string) {
+    const limpo = (novosTermosPorGrupo[grupoId] ?? '').trim().toLowerCase();
+    if (!limpo) return;
+
+    setGruposEditaveis((prev) =>
+      prev.map((g) => {
+        if (g.id !== grupoId || g.termos.includes(limpo)) return g;
+        return { ...g, termos: [...g.termos, limpo] };
+      }),
+    );
+    setNovosTermosPorGrupo((prev) => ({ ...prev, [grupoId]: '' }));
+  }
+
+  function removerTermoDoGrupo(grupoId: string, termo: string) {
+    setGruposEditaveis((prev) =>
+      prev.map((g) =>
+        g.id === grupoId
+          ? { ...g, termos: g.termos.filter((t) => t !== termo) }
+          : g,
+      ),
+    );
+  }
+
+  const totalTermosAtivos = gruposEditaveis
+    .filter((g) => g.ativo)
+    .reduce((acc, g) => acc + g.termos.length, 0);
 
   async function salvarRegras() {
     if (!secretAtivo) return;
@@ -436,7 +494,7 @@ export function ConfigDashboard() {
           Authorization: `Bearer ${secretAtivo}`,
         },
         body: JSON.stringify({
-          termosBusca: termosEditaveis,
+          gruposBusca: gruposEditaveis,
           descontoMinimoPercentual: descontoMinimo,
           termosPorCiclo,
           mensagensPorExecucao,
@@ -458,7 +516,9 @@ export function ConfigDashboard() {
       }
 
       if (json.regras) {
-        setTermosEditaveis(json.regras.termosBusca);
+        if (Array.isArray(json.regras.gruposBusca) && json.regras.gruposBusca.length > 0) {
+          setGruposEditaveis(json.regras.gruposBusca);
+        }
         setTermosPorCiclo(json.regras.termosPorCiclo);
         setDescontoMinimo(json.regras.descontoMinimoPercentual);
         setMensagensPorExecucao(json.regras.mensagensPorExecucao);
@@ -617,6 +677,14 @@ export function ConfigDashboard() {
                 <p className="text-xs text-zinc-500">Enviados</p>
                 <p className="mt-1 text-base font-semibold text-emerald-600">
                   {statusData ? statusData.metricas.filaEnviado : '—'}
+                </p>
+              </div>
+              <div className="rounded-xl border border-zinc-200 bg-white p-4">
+                <p className="text-xs text-zinc-500">Última Captura</p>
+                <p className="mt-1 text-sm font-semibold text-zinc-900">
+                  {statusData?.metricas.ultimaCapturaEm
+                    ? new Date(statusData.metricas.ultimaCapturaEm).toLocaleString('pt-BR')
+                    : '—'}
                 </p>
               </div>
               <div className="rounded-xl border border-zinc-200 bg-white p-4">
@@ -965,118 +1033,196 @@ export function ConfigDashboard() {
           </div>
         )}
 
-        {/* ABA 3: CONFIGURAÇÕES DE BUSCA */}
+        {/* ABA 3: CONFIGURAÇÕES DE BUSCA (GRUPOS TEMÁTICOS) */}
         {abaAtiva === 'busca' && (
-          <div className="rounded-xl border border-zinc-200 bg-white p-6 space-y-6">
-            <div>
-              <h2 className="text-base font-semibold text-zinc-900">
-                Configurações de Busca
-              </h2>
-              <p className="mt-1 text-sm text-zinc-500">
-                Defina quais palavras-chave serão pesquisadas nos marketplaces e quantos termos são consultados por execução do cron.
-              </p>
-            </div>
+          <div className="space-y-6">
+            <div className="rounded-xl border border-zinc-200 bg-white p-6 space-y-5">
+              <div>
+                <h2 className="text-base font-semibold text-zinc-900">
+                  Grupos de Busca
+                </h2>
+                <p className="mt-1 text-sm text-zinc-500">
+                  Organize seus produtos por categoria (ex.: &ldquo;Coisas para casa&rdquo;, &ldquo;Coisas para pets&rdquo;). Você pode pausar um grupo inteiro ou editar os itens dentro dele.
+                </p>
+              </div>
 
-            <div>
-              <label className="block text-sm font-medium text-zinc-800">
-                Adicionar novo termo de busca
-              </label>
-              <div className="mt-2 flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <input
                   type="text"
-                  value={novoTermo}
-                  onChange={(e) => setNovoTermo(e.target.value)}
+                  value={novoGrupoNome}
+                  onChange={(e) => setNovoGrupoNome(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault();
-                      adicionarTermo();
+                      adicionarGrupo();
                     }
                   }}
-                  placeholder="Ex.: teclado mecanico, microondas..."
+                  placeholder="Nome do novo grupo (ex.: Cozinha, Jardim...)"
                   className="w-full max-w-sm rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
                 />
                 <button
                   type="button"
-                  onClick={adicionarTermo}
-                  className="rounded-lg border border-zinc-200 bg-zinc-50 px-4 py-2 text-sm font-medium text-zinc-800 hover:bg-zinc-100"
+                  onClick={adicionarGrupo}
+                  className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800"
                 >
-                  Adicionar
+                  Criar Grupo
                 </button>
               </div>
             </div>
 
-            <div>
-              <p className="text-sm font-medium text-zinc-800">
-                Termos ativos ({termosEditaveis.length})
-              </p>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {termosEditaveis.map((termo) => (
-                  <span
-                    key={termo}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-3 py-1 text-xs font-medium text-zinc-800"
-                  >
-                    {termo}
+            <div className="grid gap-4 md:grid-cols-2">
+              {gruposEditaveis.map((grupo) => (
+                <div
+                  key={grupo.id}
+                  className={`flex flex-col justify-between rounded-xl border p-5 transition ${
+                    grupo.ativo
+                      ? 'border-zinc-200 bg-white'
+                      : 'border-zinc-200 bg-zinc-50/70 opacity-75'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-semibold text-zinc-900">
+                          {grupo.nome}
+                        </h3>
+                        <p className="text-xs text-zinc-500">
+                          {grupo.termos.length}{' '}
+                          {grupo.termos.length === 1 ? 'item' : 'itens'}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => alternarGrupoAtivo(grupo.id)}
+                          className={`rounded-full px-2.5 py-0.5 text-xs font-medium transition ${
+                            grupo.ativo
+                              ? 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20'
+                              : 'bg-zinc-200 text-zinc-600'
+                          }`}
+                        >
+                          {grupo.ativo ? 'Ativo' : 'Pausado'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => excluirGrupo(grupo.id)}
+                          className="rounded-lg px-2 py-0.5 text-xs font-medium text-red-600 hover:bg-red-50"
+                        >
+                          Excluir
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {grupo.termos.length === 0 ? (
+                        <span className="text-xs text-zinc-400">
+                          Nenhum item neste grupo ainda.
+                        </span>
+                      ) : (
+                        grupo.termos.map((termo) => (
+                          <span
+                            key={termo}
+                            className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs font-medium text-zinc-800"
+                          >
+                            {termo}
+                            <button
+                              type="button"
+                              onClick={() => removerTermoDoGrupo(grupo.id, termo)}
+                              className="ml-0.5 text-zinc-400 hover:text-red-600"
+                              title={`Remover ${termo}`}
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="mt-4 flex gap-2 border-t border-zinc-100 pt-3">
+                    <input
+                      type="text"
+                      value={novosTermosPorGrupo[grupo.id] ?? ''}
+                      onChange={(e) =>
+                        setNovosTermosPorGrupo((prev) => ({
+                          ...prev,
+                          [grupo.id]: e.target.value,
+                        }))
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          adicionarTermoAoGrupo(grupo.id);
+                        }
+                      }}
+                      placeholder={`Adicionar item em "${grupo.nome}"...`}
+                      className="min-w-0 flex-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                    />
                     <button
                       type="button"
-                      onClick={() => removerTermo(termo)}
-                      className="ml-0.5 text-zinc-400 hover:text-red-600"
-                      title={`Remover ${termo}`}
+                      onClick={() => adicionarTermoAoGrupo(grupo.id)}
+                      className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-medium text-zinc-800 hover:bg-zinc-100"
                     >
-                      ×
+                      Adicionar
                     </button>
-                  </span>
-                ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="rounded-xl border border-zinc-200 bg-white p-6 space-y-4">
+              <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+                <div>
+                  <label
+                    htmlFor="termos-por-ciclo"
+                    className="block text-sm font-medium text-zinc-800"
+                  >
+                    Termos consultados por execução do cron (1 a 10)
+                  </label>
+                  <p className="mt-0.5 text-xs text-zinc-500">
+                    Total de termos ativos nos grupos: <strong>{totalTermosAtivos}</strong>. Recomendado: 2 por ciclo.
+                  </p>
+                </div>
+                <input
+                  id="termos-por-ciclo"
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={termosPorCiclo}
+                  onChange={(e) => setTermosPorCiclo(Number(e.target.value))}
+                  className="w-24 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                />
               </div>
-            </div>
 
-            <div className="max-w-xs">
-              <label
-                htmlFor="termos-por-ciclo"
-                className="block text-sm font-medium text-zinc-800"
-              >
-                Termos por execução do cron (1 a 10)
-              </label>
-              <p className="mt-0.5 text-xs text-zinc-500">
-                Recomendado: 2 termos por ciclo para manter a resposta rápida na Vercel.
-              </p>
-              <input
-                id="termos-por-ciclo"
-                type="number"
-                min={1}
-                max={10}
-                value={termosPorCiclo}
-                onChange={(e) => setTermosPorCiclo(Number(e.target.value))}
-                className="mt-2 w-28 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
-              />
-            </div>
+              <div className="flex flex-wrap items-center gap-3 border-t border-zinc-100 pt-4">
+                <button
+                  type="button"
+                  disabled={!secretAtivo || salvandoRegras || totalTermosAtivos === 0}
+                  onClick={() => void salvarRegras()}
+                  className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {salvandoRegras ? 'Salvando...' : 'Salvar Grupos de Busca'}
+                </button>
+                {!secretAtivo && (
+                  <span className="text-xs text-zinc-500">
+                    Desbloqueie com seu CRON_SECRET no topo para salvar.
+                  </span>
+                )}
+              </div>
 
-            <div className="flex flex-wrap items-center gap-3 border-t border-zinc-100 pt-4">
-              <button
-                type="button"
-                disabled={!secretAtivo || salvandoRegras || termosEditaveis.length === 0}
-                onClick={() => void salvarRegras()}
-                className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {salvandoRegras ? 'Salvando...' : 'Salvar Configurações de Busca'}
-              </button>
-              {!secretAtivo && (
-                <span className="text-xs text-zinc-500">
-                  Desbloqueie com seu CRON_SECRET no topo para salvar.
-                </span>
+              {feedbackRegras && (
+                <div
+                  className={`rounded-lg px-4 py-3 text-xs font-medium ${
+                    feedbackRegras.tipo === 'ok'
+                      ? 'bg-emerald-50 text-emerald-800'
+                      : 'bg-red-50 text-red-700'
+                  }`}
+                >
+                  {feedbackRegras.texto}
+                </div>
               )}
             </div>
-
-            {feedbackRegras && (
-              <div
-                className={`rounded-lg px-4 py-3 text-xs font-medium ${
-                  feedbackRegras.tipo === 'ok'
-                    ? 'bg-emerald-50 text-emerald-800'
-                    : 'bg-red-50 text-red-700'
-                }`}
-              >
-                {feedbackRegras.texto}
-              </div>
-            )}
           </div>
         )}
 

@@ -44,36 +44,50 @@ export async function GET(request: Request) {
     filaEnviado: 0,
     filaErro: 0,
     ultimoEnvioEm: null as string | null,
+    ultimaCapturaEm: null as string | null,
     bancoConectado: false,
   };
 
   try {
-    const [historicoRes, pendenteRes, enviadoRes, erroRes, ultimoEnvioRes] =
-      await Promise.all([
-        supabaseAdmin
-          .from('historico_ofertas')
-          .select('id', { count: 'exact', head: true }),
-        supabaseAdmin
-          .from('fila_disparos')
-          .select('id', { count: 'exact', head: true })
-          .eq('status', 'pendente'),
-        supabaseAdmin
-          .from('fila_disparos')
-          .select('id', { count: 'exact', head: true })
-          .eq('status', 'enviado'),
-        supabaseAdmin
-          .from('fila_disparos')
-          .select('id', { count: 'exact', head: true })
-          .eq('status', 'erro'),
-        supabaseAdmin
-          .from('fila_disparos')
-          .select('enviado_em')
-          .eq('status', 'enviado')
-          .not('enviado_em', 'is', null)
-          .order('enviado_em', { ascending: false })
-          .limit(1)
-          .maybeSingle(),
-      ]);
+    const [
+      historicoRes,
+      pendenteRes,
+      enviadoRes,
+      erroRes,
+      ultimoEnvioRes,
+      ultimaCapturaRes,
+    ] = await Promise.all([
+      supabaseAdmin
+        .from('historico_ofertas')
+        .select('id', { count: 'exact', head: true }),
+      supabaseAdmin
+        .from('fila_disparos')
+        .select('id', { count: 'exact', head: true })
+        .eq('status', 'pendente'),
+      supabaseAdmin
+        .from('fila_disparos')
+        .select('id', { count: 'exact', head: true })
+        .eq('status', 'enviado'),
+      supabaseAdmin
+        .from('fila_disparos')
+        .select('id', { count: 'exact', head: true })
+        .eq('status', 'erro'),
+      supabaseAdmin
+        .from('fila_disparos')
+        .select('enviado_em')
+        .eq('status', 'enviado')
+        .not('enviado_em', 'is', null)
+        .order('enviado_em', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+      supabaseAdmin
+        .from('historico_ofertas')
+        .select('atualizado_em')
+        .not('atualizado_em', 'is', null)
+        .order('atualizado_em', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+    ]);
 
     if (!historicoRes.error) {
       metricas = {
@@ -82,6 +96,8 @@ export async function GET(request: Request) {
         filaEnviado: enviadoRes.count ?? 0,
         filaErro: erroRes.count ?? 0,
         ultimoEnvioEm: (ultimoEnvioRes.data?.enviado_em as string | null) ?? null,
+        ultimaCapturaEm:
+          (ultimaCapturaRes.data?.atualizado_em as string | null) ?? null,
         bancoConectado: true,
       };
     }

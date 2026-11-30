@@ -1,8 +1,13 @@
 import { NextResponse } from 'next/server';
 import { isCronAuthorized } from '@/lib/auth';
+import {
+  achatarTermosAtivos,
+  normalizarGruposBusca,
+} from '@/lib/configuracoes';
 import { supabaseAdmin } from '@/lib/supabase';
 
 interface AtualizarRegrasBody {
+  gruposBusca?: unknown;
   termosBusca?: unknown;
   descontoMinimoPercentual?: unknown;
   termosPorCiclo?: unknown;
@@ -18,7 +23,10 @@ export async function PUT(request: Request) {
   try {
     const body = (await request.json()) as AtualizarRegrasBody;
 
-    const termos = Array.isArray(body.termosBusca)
+    const grupos = normalizarGruposBusca(body.gruposBusca);
+    const termosDosGrupos = achatarTermosAtivos(grupos);
+
+    const termosFallback = Array.isArray(body.termosBusca)
       ? Array.from(
           new Set(
             body.termosBusca
@@ -26,7 +34,9 @@ export async function PUT(request: Request) {
               .filter((t) => t.length > 0),
           ),
         )
-      : null;
+      : [];
+
+    const termos = grupos.length > 0 ? termosDosGrupos : termosFallback;
 
     const desconto = Number(body.descontoMinimoPercentual);
     const porCiclo = Number(body.termosPorCiclo);
@@ -35,9 +45,9 @@ export async function PUT(request: Request) {
     const intervaloMin =
       body.intervaloDisparoMinutos !== undefined ? Number(body.intervaloDisparoMinutos) : 1;
 
-    if (!termos || termos.length === 0) {
+    if (termos.length === 0) {
       return NextResponse.json(
-        { error: 'Informe ao menos 1 termo de busca válido.' },
+        { error: 'Mantenha ao menos 1 grupo ativo com 1 termo de busca válido.' },
         { status: 400 },
       );
     }
@@ -70,22 +80,28 @@ export async function PUT(request: Request) {
       );
     }
 
-    const { error } = await supabaseAdmin.from('configuracoes_sistema').upsert(
-      {
-        id: 1,
-        termos_busca: termos,
-        desconto_minimo_percentual: desconto,
-        termos_por_ciclo: porCiclo,
-        mensagens_por_execucao: msgsPorExecucao,
-        intervalo_disparo_minutos: intervaloMin,
-        atualizado_em: new Date().toISOString(),
-      },
-      { onConflict: 'id' },
-    );
+    const payload: Record<string, unknown> = {
+      id: 1,
+      termos_busca: termos,
+      desconto_minimo_percentual: desconto,
+      termos_por_ciclo: porCiclo,
+      mensagens_por_execucao: msgsPorExecucao,
+      intervalo_disparo_minutos: intervaloMin,
+      atualizado_em: new Date().toISOString(),
+    };
+
+    if (grupos.length > 0) {
+      payload.grupos_busca = grupos;
+    }
+
+    const { error } = await supabaseAdmin
+      .from('configuracoes_sistema')
+      .upsert(payload, { onConflict: 'id' });
 
     if (error) {
       const tabelaAusente =
         error.message.includes('configuracoes_sistema') ||
+        error.message.includes('grupos_busca') ||
         error.message.includes('mensagens_por_execucao') ||
         error.message.includes('intervalo_disparo_minutos') ||
         error.code === '42P01' ||
@@ -95,7 +111,7 @@ export async function PUT(request: Request) {
       return NextResponse.json(
         {
           error: tabelaAusente
-            ? 'Execute as migrations 002_configuracoes.sql e 003_config_disparos.sql no SQL Editor do Supabase.'
+            ? 'Execute as migrations 002_configuracoes.sql, 003_config_disparos.sql e 004_grupos_busca.sql no SQL Editor do Supabase.'
             : error.message,
         },
         { status: tabelaAusente ? 400 : 500 },
@@ -105,6 +121,7 @@ export async function PUT(request: Request) {
     return NextResponse.json({
       status: 'ok',
       regras: {
+        gruposBusca: grupos,
         termosBusca: termos,
         descontoMinimoPercentual: desconto,
         termosPorCiclo: porCiclo,
