@@ -27,7 +27,7 @@ export interface ResumoProcessamentoFila {
   diversidadeAtiva: boolean;
 }
 
-interface FilaComDetalhes extends FilaDisparoRow, ItemFilaDiversidade {
+interface FilaComDetalhes extends FilaDisparoRow {
   historico_ofertas?: {
     titulo?: string;
     item_id?: string;
@@ -62,26 +62,49 @@ export async function processarFilaDisparos(
   );
   const nomeFaixa = faixaAtiva?.nome ?? 'Todos os grupos';
 
-  const [pendentesRes, recentesRes] = await Promise.all([
-    supabaseAdmin
-      .from('fila_disparos')
-      .select('*, historico_ofertas(titulo, item_id, marketplace)')
-      .eq('status', 'pendente')
-      .order('criado_em', { ascending: true })
-      .limit(150),
-    supabaseAdmin
-      .from('fila_disparos')
-      .select('id, mensagem_formatada, criado_em, enviado_em, historico_ofertas(titulo, item_id, marketplace)')
-      .eq('status', 'enviado')
-      .order('enviado_em', { ascending: false })
-      .limit(30),
-  ]);
+  const [pendentesRecentesRes, pendentesAntigosRes, recentesRes] =
+    await Promise.all([
+      // Busca os 800 pendentes mais recentes para garantir cobertura de todos os grupos
+      // mesmo quando há milhares de itens antigos acumulados na fila.
+      supabaseAdmin
+        .from('fila_disparos')
+        .select('*, historico_ofertas(titulo, item_id, marketplace)')
+        .eq('status', 'pendente')
+        .order('criado_em', { ascending: false })
+        .limit(800),
+      supabaseAdmin
+        .from('fila_disparos')
+        .select('*, historico_ofertas(titulo, item_id, marketplace)')
+        .eq('status', 'pendente')
+        .order('criado_em', { ascending: true })
+        .limit(200),
+      supabaseAdmin
+        .from('fila_disparos')
+        .select(
+          'id, mensagem_formatada, criado_em, enviado_em, historico_ofertas(titulo, item_id, marketplace)',
+        )
+        .eq('status', 'enviado')
+        .order('enviado_em', { ascending: false })
+        .limit(30),
+    ]);
 
-  if (pendentesRes.error) {
-    throw new Error(`Erro ao buscar fila_disparos: ${pendentesRes.error.message}`);
+  if (pendentesRecentesRes.error) {
+    throw new Error(
+      `Erro ao buscar fila_disparos: ${pendentesRecentesRes.error.message}`,
+    );
   }
 
-  const pendentes = (pendentesRes.data ?? []) as FilaComDetalhes[];
+  // Mescla pendentes recentes + antigos sem duplicar, priorizando ofertas mais frescas
+  const pendentesMap = new Map<number, FilaComDetalhes>();
+  for (const item of (pendentesRecentesRes.data ?? []) as FilaComDetalhes[]) {
+    pendentesMap.set(item.id, item);
+  }
+  for (const item of (pendentesAntigosRes.data ?? []) as FilaComDetalhes[]) {
+    if (!pendentesMap.has(item.id)) {
+      pendentesMap.set(item.id, item);
+    }
+  }
+  const pendentes = Array.from(pendentesMap.values());
   const enviadosRecentes = (recentesRes.data ?? []) as ItemFilaDiversidade[];
 
   const { selecionados: lote, puladosPorRepeticao } =

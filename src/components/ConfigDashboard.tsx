@@ -3142,7 +3142,7 @@ export function ConfigDashboard() {
                   className={`flex flex-col justify-between rounded-xl border p-5 transition ${
                     grupo.ativo
                       ? 'border-zinc-200 bg-white'
-                      : 'border-zinc-200 bg-zinc-50/70 opacity-75'
+                      : 'border-dashed border-zinc-300 bg-zinc-50/80 opacity-80'
                   }`}
                 >
                   <div>
@@ -3195,28 +3195,49 @@ export function ConfigDashboard() {
                             </button>
                           </div>
                         )}
-                        <p className="text-xs text-zinc-500">
-                          {grupo.termos.length}{' '}
-                          {grupo.termos.length === 1 ? 'item' : 'itens'}
-                        </p>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                              grupo.ativo
+                                ? 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20'
+                                : 'bg-zinc-200 text-zinc-700'
+                            }`}
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                grupo.ativo ? 'bg-emerald-500' : 'bg-zinc-500'
+                              }`}
+                            />
+                            {grupo.ativo ? 'Ativo' : 'Inativo'}
+                          </span>
+                          <span className="text-xs text-zinc-500">
+                            · {grupo.termos.length}{' '}
+                            {grupo.termos.length === 1 ? 'item' : 'itens'}
+                          </span>
+                        </div>
                       </div>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex shrink-0 items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => alternarGrupoAtivo(grupo.id)}
-                          className={`rounded-full px-2.5 py-0.5 text-xs font-medium transition ${
+                          title={
                             grupo.ativo
-                              ? 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20'
-                              : 'bg-zinc-200 text-zinc-600'
+                              ? 'Inativar grupo (para de capturar e enviar sem perder os termos)'
+                              : 'Reativar grupo'
+                          }
+                          className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                            grupo.ativo
+                              ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                              : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
                           }`}
                         >
-                          {grupo.ativo ? 'Ativo' : 'Pausado'}
+                          {grupo.ativo ? 'Inativar' : 'Reativar'}
                         </button>
                         <button
                           type="button"
                           onClick={() => excluirGrupo(grupo.id)}
-                          className="rounded-lg px-2 py-0.5 text-xs font-medium text-red-600 hover:bg-red-50"
+                          className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-medium text-red-700 transition hover:bg-red-100"
                         >
                           Excluir
                         </button>
@@ -3455,7 +3476,7 @@ export function ConfigDashboard() {
                                 <span>{marcado ? '✓' : '+'}</span>
                                 <span>{grupo.nome}</span>
                                 {!grupo.ativo && (
-                                  <span className="opacity-70">(pausado)</span>
+                                  <span className="opacity-70">(inativo)</span>
                                 )}
                               </button>
                             );
