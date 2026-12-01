@@ -2,6 +2,7 @@
 
 import Image from 'next/image';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { FilaDisparosTab, type ItemFila } from '@/components/FilaDisparosTab';
 import type {
   GrupoBusca,
   RegraHorario,
@@ -95,24 +96,6 @@ interface StatusResponse {
     ultimaCapturaResumo?: UltimaCapturaResumo | null;
     origem: 'supabase' | 'padrao';
   };
-}
-
-interface ItemFila {
-  id: number;
-  oferta_id: number;
-  mensagem_formatada: string;
-  imagem_url: string | null;
-  status: StatusDisparo;
-  tentativas: number;
-  erro_log: string | null;
-  criado_em: string;
-  enviado_em: string | null;
-  historico_ofertas?: {
-    titulo?: string;
-    marketplace?: string;
-    ultimo_preco?: number;
-    percentual_desconto?: number;
-  } | null;
 }
 
 interface ResultadoTeste {
@@ -284,28 +267,6 @@ function BadgeStatus({ ativo }: { ativo: boolean }) {
   ) : (
     <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-700 ring-1 ring-inset ring-amber-600/20">
       <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-      Pendente
-    </span>
-  );
-}
-
-function BadgeStatusFila({ status }: { status: StatusDisparo }) {
-  if (status === 'enviado') {
-    return (
-      <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
-        Enviado
-      </span>
-    );
-  }
-  if (status === 'erro') {
-    return (
-      <span className="rounded-full bg-red-50 px-2.5 py-0.5 text-xs font-medium text-red-700 ring-1 ring-inset ring-red-600/20">
-        Erro
-      </span>
-    );
-  }
-  return (
-    <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-700 ring-1 ring-inset ring-amber-600/20">
       Pendente
     </span>
   );
@@ -553,25 +514,40 @@ export function ConfigDashboard() {
     }
   }, [aplicarStatus]);
 
-  const carregarFila = useCallback(async (status: 'todos' | StatusDisparo) => {
-    setCarregandoFila(true);
-    setMensagemFila(null);
+  const carregarFila = useCallback(
+    async (
+      status: 'todos' | StatusDisparo,
+      opcoes?: { dataInicio?: string; dataFim?: string },
+    ) => {
+      setCarregandoFila(true);
+      setMensagemFila(null);
 
-    try {
-      const query = status === 'todos' ? '' : `?status=${status}`;
-      const res = await fetch(`/api/fila${query}`, { credentials: 'same-origin' });
-      const json = (await res.json()) as { itens?: ItemFila[]; error?: string };
-      if (!res.ok) {
-        setMensagemFila(json.error ?? 'Erro ao carregar fila.');
-        return;
+      try {
+        const params = new URLSearchParams();
+        if (status !== 'todos') params.set('status', status);
+        if (opcoes?.dataInicio) params.set('dataInicio', opcoes.dataInicio);
+        if (opcoes?.dataFim) params.set('dataFim', opcoes.dataFim);
+        const query = params.toString() ? `?${params.toString()}` : '';
+        const res = await fetch(`/api/fila${query}`, {
+          credentials: 'same-origin',
+        });
+        const json = (await res.json()) as {
+          itens?: ItemFila[];
+          error?: string;
+        };
+        if (!res.ok) {
+          setMensagemFila(json.error ?? 'Erro ao carregar fila.');
+          return;
+        }
+        setItensFila(json.itens ?? []);
+      } catch {
+        setMensagemFila('Falha de rede ao buscar itens da fila.');
+      } finally {
+        setCarregandoFila(false);
       }
-      setItensFila(json.itens ?? []);
-    } catch {
-      setMensagemFila('Falha de rede ao buscar itens da fila.');
-    } finally {
-      setCarregandoFila(false);
-    }
-  }, []);
+    },
+    [],
+  );
 
   const carregarUsuarios = useCallback(async () => {
     setCarregandoUsuarios(true);
@@ -938,6 +914,31 @@ export function ConfigDashboard() {
       await carregarStatus();
     } finally {
       setRemovendoId(null);
+    }
+  }
+
+  async function excluirItensFilaEmLote(ids: number[]) {
+    if (ids.length === 0) return;
+    setMensagemFila(null);
+
+    try {
+      const res = await fetch(`/api/fila?ids=${ids.join(',')}`, {
+        method: 'DELETE',
+        credentials: 'same-origin',
+      });
+      if (!res.ok) {
+        const json = (await res.json().catch(() => ({}))) as { error?: string };
+        setMensagemFila(json.error ?? 'Erro ao excluir itens selecionados.');
+        return;
+      }
+      const removidos = new Set(ids);
+      setItensFila((prev) => prev.filter((item) => !removidos.has(item.id)));
+      setMensagemFila(
+        `${ids.length} ${ids.length === 1 ? 'item removido' : 'itens removidos'} da fila.`,
+      );
+      await carregarStatus();
+    } catch {
+      setMensagemFila('Falha de rede ao excluir itens selecionados.');
     }
   }
 
@@ -1566,7 +1567,25 @@ export function ConfigDashboard() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 self-end sm:self-auto">
+          <div className="flex flex-wrap items-center gap-2 self-end sm:self-auto">
+            <a
+              href="/Manual-Gestao-Tata-Promos.pdf"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Abrir manual ilustrado de utilização em PDF"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#162C4E]/20 bg-[#162C4E]/5 px-3 py-1.5 text-xs font-medium text-[#162C4E] transition hover:bg-[#162C4E]/10"
+            >
+              <svg
+                className="h-3.5 w-3.5 shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+              </svg>
+              Manual (PDF)
+            </a>
             <button
               type="button"
               onClick={() => void carregarStatus()}
@@ -1890,138 +1909,33 @@ export function ConfigDashboard() {
 
         {/* ABA 2: FILA DE DISPAROS */}
         {abaAtiva === 'fila' && (
-          <div className="space-y-4">
-            <div className="flex flex-col justify-between gap-3 rounded-xl border border-zinc-200 bg-white p-5 sm:flex-row sm:items-center">
-              <div>
-                <h2 className="text-base font-semibold text-zinc-900">
-                  Gerenciar Fila de Disparos
-                </h2>
-                <p className="mt-0.5 text-sm text-zinc-500">
-                  Visualize e exclua ofertas pendentes antes do envio, ou limpe registros antigos.
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {(['pendente', 'enviado', 'erro', 'todos'] as const).map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => {
-                      setFiltroFila(st);
-                      void carregarFila(st);
-                    }}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-medium capitalize transition ${
-                      filtroFila === st
-                        ? 'bg-zinc-900 text-white'
-                        : 'border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
-                    }`}
-                  >
-                    {st}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => void carregarFila(filtroFila)}
-                disabled={carregandoFila}
-                className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
-              >
-                {carregandoFila ? 'Carregando...' : 'Recarregar Lista'}
-              </button>
-
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => void limparFilaPorStatus('pendente')}
-                  disabled={carregandoFila}
-                  className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50"
-                >
-                  Limpar pendentes
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void limparFilaPorStatus('enviado')}
-                  disabled={carregandoFila}
-                  className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
-                >
-                  Limpar enviados
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void limparFilaPorStatus('erro')}
-                  disabled={carregandoFila}
-                  className="rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100 disabled:opacity-50"
-                >
-                  Limpar erros
-                </button>
-              </div>
-            </div>
-
-            {mensagemFila && (
-              <div className="rounded-lg border border-zinc-200 bg-white px-4 py-2.5 text-xs font-medium text-zinc-700">
-                {mensagemFila}
-              </div>
-            )}
-
-            {itensFila.length === 0 ? (
-              <div className="rounded-xl border border-zinc-200 bg-white p-8 text-center text-sm text-zinc-500">
-                Nenhum item encontrado na fila para o filtro &ldquo;{filtroFila}&rdquo;.
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {itensFila.map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex flex-col justify-between gap-4 rounded-xl border border-zinc-200 bg-white p-4 sm:flex-row sm:items-start"
-                  >
-                    <div className="min-w-0 flex-1 space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-xs text-zinc-400">#{item.id}</span>
-                        <BadgeStatusFila status={item.status} />
-                        {item.historico_ofertas?.marketplace && (
-                          <span className="rounded bg-zinc-100 px-2 py-0.5 text-xs font-medium uppercase text-zinc-700">
-                            {item.historico_ofertas.marketplace}
-                          </span>
-                        )}
-                        <span className="text-xs text-zinc-400">
-                          Tentativas: {item.tentativas} · Criado em{' '}
-                          {new Date(item.criado_em).toLocaleString('pt-BR')}
-                        </span>
-                      </div>
-
-                      {item.historico_ofertas?.titulo && (
-                        <p className="text-sm font-semibold text-zinc-900">
-                          {item.historico_ofertas.titulo}
-                        </p>
-                      )}
-
-                      <p className="whitespace-pre-line rounded-lg bg-zinc-50 p-2.5 text-xs text-zinc-600">
-                        {item.mensagem_formatada}
-                      </p>
-
-                      {item.erro_log && (
-                        <p className="text-xs font-medium text-red-600">
-                          Erro: {item.erro_log}
-                        </p>
-                      )}
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={removendoId === item.id}
-                      onClick={() => void excluirItemFila(item.id)}
-                      className="shrink-0 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700 transition hover:bg-red-100 disabled:opacity-50"
-                    >
-                      {removendoId === item.id ? 'Excluindo...' : 'Excluir'}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          <FilaDisparosTab
+            itensFila={itensFila}
+            gruposBusca={gruposEditaveis}
+            filtroStatus={filtroFila}
+            carregando={carregandoFila}
+            removendoId={removendoId}
+            mensagemFila={mensagemFila}
+            onChangeStatus={(st) => {
+              setFiltroFila(st);
+              void carregarFila(st);
+            }}
+            onRecarregar={(opts) => {
+              const st = opts?.status ?? filtroFila;
+              void carregarFila(st, {
+                dataInicio: opts?.dataInicio,
+                dataFim: opts?.dataFim,
+              });
+            }}
+            onExcluirItem={excluirItemFila}
+            onExcluirVarios={excluirItensFilaEmLote}
+            onLimparPorStatus={limparFilaPorStatus}
+            onAdicionadoManual={() => {
+              setFiltroFila('pendente');
+              void carregarFila('pendente');
+              void carregarStatus();
+            }}
+          />
         )}
 
         {/* ABA: HISTÓRICO DE OFERTAS */}
