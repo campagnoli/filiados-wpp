@@ -1,3 +1,4 @@
+import { itemPertenceAoGrupo } from '@/lib/classificarGrupo';
 import {
   obterConfiguracoesAtivas,
   obterGruposParaHorarioEnvio,
@@ -20,31 +21,15 @@ export interface ResumoProcessamentoFila {
 }
 
 interface FilaComTitulo extends FilaDisparoRow {
-  historico_ofertas?: { titulo?: string } | null;
+  historico_ofertas?: { titulo?: string; item_id?: string } | null;
+}
+
+function ehItemManual(item: FilaComTitulo): boolean {
+  return Boolean(item.historico_ofertas?.item_id?.startsWith('manual:'));
 }
 
 function aguardar(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function normalizarTexto(texto: string): string {
-  return texto
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
-}
-
-function itemPertenceAoGrupo(item: FilaComTitulo, grupo: GrupoBusca): boolean {
-  const textoBase = normalizarTexto(
-    `${item.historico_ofertas?.titulo ?? ''} ${item.mensagem_formatada}`,
-  );
-  return grupo.termos.some((termo) => {
-    const palavras = normalizarTexto(termo)
-      .split(/\s+/)
-      .filter((p) => p.length >= 3);
-    if (palavras.length === 0) return false;
-    return palavras.every((p) => textoBase.includes(p));
-  });
 }
 
 function selecionarLotePorHorario(
@@ -52,16 +37,35 @@ function selecionarLotePorHorario(
   gruposPermitidos: GrupoBusca[],
   limite: number,
 ): FilaComTitulo[] {
-  if (gruposPermitidos.length === 0) {
-    return pendentes.slice(0, limite);
-  }
-
-  const buckets = gruposPermitidos.map((grupo) =>
-    pendentes.filter((item) => itemPertenceAoGrupo(item, grupo)),
-  );
+  // Garimpos manuais têm prioridade e nunca ficam bloqueados por regras de horário de grupos
+  const manuais = pendentes.filter(ehItemManual);
+  const automaticos = pendentes.filter((item) => !ehItemManual(item));
 
   const selecionados: FilaComTitulo[] = [];
   const idsUsados = new Set<number>();
+
+  for (const item of manuais) {
+    if (selecionados.length >= limite) break;
+    idsUsados.add(item.id);
+    selecionados.push(item);
+  }
+
+  if (selecionados.length >= limite) {
+    return selecionados;
+  }
+
+  if (gruposPermitidos.length === 0) {
+    for (const item of automaticos) {
+      if (selecionados.length >= limite) break;
+      selecionados.push(item);
+    }
+    return selecionados;
+  }
+
+  const buckets = gruposPermitidos.map((grupo) =>
+    automaticos.filter((item) => itemPertenceAoGrupo(item, grupo)),
+  );
+
   let idx = 0;
 
   while (selecionados.length < limite) {
@@ -101,7 +105,7 @@ export async function processarFilaDisparos(
 
   const { data, error } = await supabaseAdmin
     .from('fila_disparos')
-    .select('*, historico_ofertas(titulo)')
+    .select('*, historico_ofertas(titulo, item_id)')
     .eq('status', 'pendente')
     .order('criado_em', { ascending: true })
     .limit(60);
