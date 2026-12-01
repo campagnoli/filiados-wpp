@@ -31,6 +31,14 @@ interface AtualizarRegrasBody {
   silencioAtivo?: unknown;
   silencioInicio?: unknown;
   silencioFim?: unknown;
+  antiSpamAtivo?: unknown;
+  delayMinSegundos?: unknown;
+  delayMaxSegundos?: unknown;
+  limiteHoraEnvios?: unknown;
+  limiteDiarioEnvios?: unknown;
+  diversidadeAtiva?: unknown;
+  cooldownProdutoHoras?: unknown;
+  janelaSemRepetir?: unknown;
   geminiCopyAtiva?: unknown;
   geminiInstrucaoExtra?: unknown;
   geminiModelo?: unknown;
@@ -103,6 +111,24 @@ export async function PUT(request: Request) {
       body.silencioInicio !== undefined ? Number(body.silencioInicio) : 23;
     const silencioFim =
       body.silencioFim !== undefined ? Number(body.silencioFim) : 7;
+    const antiSpamAtivo =
+      typeof body.antiSpamAtivo === 'boolean' ? body.antiSpamAtivo : true;
+    const delayMinSegundos =
+      body.delayMinSegundos !== undefined ? Number(body.delayMinSegundos) : 4;
+    const delayMaxSegundos =
+      body.delayMaxSegundos !== undefined ? Number(body.delayMaxSegundos) : 10;
+    const limiteHoraEnvios =
+      body.limiteHoraEnvios !== undefined ? Number(body.limiteHoraEnvios) : 12;
+    const limiteDiarioEnvios =
+      body.limiteDiarioEnvios !== undefined ? Number(body.limiteDiarioEnvios) : 80;
+    const diversidadeAtiva =
+      typeof body.diversidadeAtiva === 'boolean' ? body.diversidadeAtiva : true;
+    const cooldownProdutoHoras =
+      body.cooldownProdutoHoras !== undefined
+        ? Number(body.cooldownProdutoHoras)
+        : 4;
+    const janelaSemRepetir =
+      body.janelaSemRepetir !== undefined ? Number(body.janelaSemRepetir) : 8;
     const geminiCopyAtiva =
       typeof body.geminiCopyAtiva === 'boolean' ? body.geminiCopyAtiva : true;
     const geminiInstrucaoExtra =
@@ -167,6 +193,55 @@ export async function PUT(request: Request) {
       );
     }
 
+    if (
+      !Number.isInteger(delayMinSegundos) ||
+      delayMinSegundos < 1 ||
+      delayMinSegundos > 30 ||
+      !Number.isInteger(delayMaxSegundos) ||
+      delayMaxSegundos < 2 ||
+      delayMaxSegundos > 45 ||
+      delayMaxSegundos < delayMinSegundos
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            'O atraso anti-spam deve estar entre 1s e 45s (com máximo maior ou igual ao mínimo).',
+        },
+        { status: 400 },
+      );
+    }
+
+    if (
+      !Number.isInteger(limiteHoraEnvios) ||
+      limiteHoraEnvios < 0 ||
+      limiteHoraEnvios > 120 ||
+      !Number.isInteger(limiteDiarioEnvios) ||
+      limiteDiarioEnvios < 0 ||
+      limiteDiarioEnvios > 500
+    ) {
+      return NextResponse.json(
+        { error: 'Limites por hora (0–120) ou por dia (0–500) inválidos.' },
+        { status: 400 },
+      );
+    }
+
+    if (
+      !Number.isInteger(cooldownProdutoHoras) ||
+      cooldownProdutoHoras < 0 ||
+      cooldownProdutoHoras > 72 ||
+      !Number.isInteger(janelaSemRepetir) ||
+      janelaSemRepetir < 0 ||
+      janelaSemRepetir > 40
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            'Configurações de diversidade inválidas (cooldown 0–72h, janela 0–40 msgs).',
+        },
+        { status: 400 },
+      );
+    }
+
     const payload: Record<string, unknown> = {
       id: 1,
       termos_busca: termos,
@@ -183,6 +258,14 @@ export async function PUT(request: Request) {
       silencio_ativo: silencioAtivo,
       silencio_inicio: Number.isInteger(silencioInicio) ? silencioInicio : 23,
       silencio_fim: Number.isInteger(silencioFim) ? silencioFim : 7,
+      antispam_ativo: antiSpamAtivo,
+      delay_min_segundos: delayMinSegundos,
+      delay_max_segundos: delayMaxSegundos,
+      limite_hora_envios: limiteHoraEnvios,
+      limite_diario_envios: limiteDiarioEnvios,
+      diversidade_ativa: diversidadeAtiva,
+      cooldown_produto_horas: cooldownProdutoHoras,
+      janela_sem_repetir: janelaSemRepetir,
       gemini_copy_ativa: geminiCopyAtiva,
       gemini_instrucao_extra: geminiInstrucaoExtra,
       gemini_modelo: geminiModelo,
@@ -201,9 +284,35 @@ export async function PUT(request: Request) {
       payload.regras_horario = regrasHorario;
     }
 
-    const { error } = await supabaseAdmin
+    let { error } = await supabaseAdmin
       .from('configuracoes_sistema')
       .upsert(payload, { onConflict: 'id' });
+
+    if (
+      error &&
+      (error.message.includes('antispam_ativo') ||
+        error.message.includes('delay_min_segundos') ||
+        error.message.includes('diversidade_ativa') ||
+        error.message.includes('cooldown_produto_horas') ||
+        error.message.includes('janela_sem_repetir') ||
+        error.message.includes('limite_hora_envios') ||
+        error.message.includes('limite_diario_envios'))
+    ) {
+      const payloadSem013 = { ...payload };
+      delete payloadSem013.antispam_ativo;
+      delete payloadSem013.delay_min_segundos;
+      delete payloadSem013.delay_max_segundos;
+      delete payloadSem013.limite_hora_envios;
+      delete payloadSem013.limite_diario_envios;
+      delete payloadSem013.diversidade_ativa;
+      delete payloadSem013.cooldown_produto_horas;
+      delete payloadSem013.janela_sem_repetir;
+
+      const retry = await supabaseAdmin
+        .from('configuracoes_sistema')
+        .upsert(payloadSem013, { onConflict: 'id' });
+      error = retry.error;
+    }
 
     if (error) {
       const tabelaAusente =
@@ -250,6 +359,14 @@ export async function PUT(request: Request) {
         silencioAtivo,
         silencioInicio,
         silencioFim,
+        antiSpamAtivo,
+        delayMinSegundos,
+        delayMaxSegundos,
+        limiteHoraEnvios,
+        limiteDiarioEnvios,
+        diversidadeAtiva,
+        cooldownProdutoHoras,
+        janelaSemRepetir,
         geminiCopyAtiva,
         geminiInstrucaoExtra,
         geminiModelo,

@@ -112,6 +112,14 @@ export interface ConfiguracoesAtivas {
   silencioAtivo: boolean;
   silencioInicio: number;
   silencioFim: number;
+  antiSpamAtivo: boolean;
+  delayMinSegundos: number;
+  delayMaxSegundos: number;
+  limiteHoraEnvios: number;
+  limiteDiarioEnvios: number;
+  diversidadeAtiva: boolean;
+  cooldownProdutoHoras: number;
+  janelaSemRepetir: number;
   geminiCopyAtiva: boolean;
   geminiInstrucaoExtra: string;
   geminiModelo: string;
@@ -391,6 +399,14 @@ export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
     silencioAtivo: false,
     silencioInicio: 23,
     silencioFim: 7,
+    antiSpamAtivo: true,
+    delayMinSegundos: 4,
+    delayMaxSegundos: 10,
+    limiteHoraEnvios: 12,
+    limiteDiarioEnvios: 80,
+    diversidadeAtiva: true,
+    cooldownProdutoHoras: 4,
+    janelaSemRepetir: 8,
     geminiCopyAtiva: true,
     geminiInstrucaoExtra: '',
     geminiModelo: 'gemini-3.5-flash-lite',
@@ -510,6 +526,48 @@ export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
         Number(data.silencio_fim) <= 23
           ? Number(data.silencio_fim)
           : 7,
+      antiSpamAtivo:
+        typeof data.antispam_ativo === 'boolean' ? data.antispam_ativo : true,
+      delayMinSegundos:
+        Number.isInteger(Number(data.delay_min_segundos)) &&
+        Number(data.delay_min_segundos) >= 1 &&
+        Number(data.delay_min_segundos) <= 30
+          ? Number(data.delay_min_segundos)
+          : 4,
+      delayMaxSegundos:
+        Number.isInteger(Number(data.delay_max_segundos)) &&
+        Number(data.delay_max_segundos) >= 2 &&
+        Number(data.delay_max_segundos) <= 45
+          ? Number(data.delay_max_segundos)
+          : 10,
+      limiteHoraEnvios:
+        Number.isInteger(Number(data.limite_hora_envios)) &&
+        Number(data.limite_hora_envios) >= 0 &&
+        Number(data.limite_hora_envios) <= 120
+          ? Number(data.limite_hora_envios)
+          : 12,
+      limiteDiarioEnvios:
+        Number.isInteger(Number(data.limite_diario_envios)) &&
+        Number(data.limite_diario_envios) >= 0 &&
+        Number(data.limite_diario_envios) <= 500
+          ? Number(data.limite_diario_envios)
+          : 80,
+      diversidadeAtiva:
+        typeof data.diversidade_ativa === 'boolean'
+          ? data.diversidade_ativa
+          : true,
+      cooldownProdutoHoras:
+        Number.isInteger(Number(data.cooldown_produto_horas)) &&
+        Number(data.cooldown_produto_horas) >= 0 &&
+        Number(data.cooldown_produto_horas) <= 72
+          ? Number(data.cooldown_produto_horas)
+          : 4,
+      janelaSemRepetir:
+        Number.isInteger(Number(data.janela_sem_repetir)) &&
+        Number(data.janela_sem_repetir) >= 0 &&
+        Number(data.janela_sem_repetir) <= 40
+          ? Number(data.janela_sem_repetir)
+          : 8,
       geminiCopyAtiva:
         typeof data.gemini_copy_ativa === 'boolean'
           ? data.gemini_copy_ativa

@@ -1,96 +1,55 @@
-import { itemPertenceAoGrupo } from '@/lib/classificarGrupo';
 import {
   obterConfiguracoesAtivas,
   obterGruposParaHorarioEnvio,
   registrarErroGemini,
-  type GrupoBusca,
 } from '@/lib/configuracoes';
+import {
+  selecionarLoteComDiversidade,
+  type ItemFilaDiversidade,
+} from '@/lib/diversidadeOfertas';
 import { supabaseAdmin } from '@/lib/supabase';
 import { gerarChamadaGemini } from '@/services/ai/geminiCopy';
 import { enviarMensagemWhatsApp } from '@/services/disparadores/whatsapp';
 import type { FilaDisparoRow } from '@/types/ofertas';
 
 const MAX_TENTATIVAS = 3;
-const INTERVALO_ENTRE_MENSAGENS_MS = 1500;
+const INTERVALO_PADRAO_MS = 1500;
+const MAX_FALHAS_CONSECUTIVAS = 2;
 
 export interface ResumoProcessamentoFila {
   faixaHorario: string;
   processadas: number;
   enviadas: number;
   falhas: number;
+  puladosPorRepeticao: number;
+  interrompidoPorErros: boolean;
+  antiSpamAtivo: boolean;
+  diversidadeAtiva: boolean;
 }
 
-interface FilaComTitulo extends FilaDisparoRow {
-  historico_ofertas?: { titulo?: string; item_id?: string } | null;
-}
-
-function ehItemManual(item: FilaComTitulo): boolean {
-  return Boolean(item.historico_ofertas?.item_id?.startsWith('manual:'));
+interface FilaComDetalhes extends FilaDisparoRow, ItemFilaDiversidade {
+  historico_ofertas?: {
+    titulo?: string;
+    item_id?: string;
+    marketplace?: string;
+  } | null;
 }
 
 function aguardar(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function selecionarLotePorHorario(
-  pendentes: FilaComTitulo[],
-  gruposPermitidos: GrupoBusca[],
-  limite: number,
-): FilaComTitulo[] {
-  // Garimpos manuais têm prioridade e nunca ficam bloqueados por regras de horário de grupos
-  const manuais = pendentes.filter(ehItemManual);
-  const automaticos = pendentes.filter((item) => !ehItemManual(item));
-
-  const selecionados: FilaComTitulo[] = [];
-  const idsUsados = new Set<number>();
-
-  for (const item of manuais) {
-    if (selecionados.length >= limite) break;
-    idsUsados.add(item.id);
-    selecionados.push(item);
-  }
-
-  if (selecionados.length >= limite) {
-    return selecionados;
-  }
-
-  if (gruposPermitidos.length === 0) {
-    for (const item of automaticos) {
-      if (selecionados.length >= limite) break;
-      selecionados.push(item);
-    }
-    return selecionados;
-  }
-
-  const buckets = gruposPermitidos.map((grupo) =>
-    automaticos.filter((item) => itemPertenceAoGrupo(item, grupo)),
-  );
-
-  let idx = 0;
-
-  while (selecionados.length < limite) {
-    let adicionouNaRodada = false;
-    for (const bucket of buckets) {
-      if (idx < bucket.length) {
-        const candidato = bucket[idx];
-        if (!idsUsados.has(candidato.id)) {
-          idsUsados.add(candidato.id);
-          selecionados.push(candidato);
-          if (selecionados.length >= limite) break;
-        }
-        adicionouNaRodada = true;
-      }
-    }
-    if (!adicionouNaRodada) break;
-    idx += 1;
-  }
-
-  return selecionados;
+function sortearAtrasoMs(minSegundos: number, maxSegundos: number): number {
+  const minMs = Math.max(1000, minSegundos * 1000);
+  const maxMs = Math.max(minMs, maxSegundos * 1000);
+  return Math.floor(Math.random() * (maxMs - minMs + 1)) + minMs;
 }
 
 /**
- * Consome um lote da fila_disparos com status 'pendente', respeitando a programação
- * de grupos por horário do dia, e envia via WhatsApp.
+ * Consome um lote da fila_disparos com status 'pendente', respeitando:
+ * - Programação de grupos por horário do dia
+ * - Motor de diversidade / anti-repetição (não envia produtos semelhantes seguidos)
+ * - Proteção anti-spam (simulação de "digitando...", atrasos aleatórios, variação de texto e circuit breaker)
  */
 export async function processarFilaDisparos(
   limite = 5,
@@ -103,19 +62,38 @@ export async function processarFilaDisparos(
   );
   const nomeFaixa = faixaAtiva?.nome ?? 'Todos os grupos';
 
-  const { data, error } = await supabaseAdmin
-    .from('fila_disparos')
-    .select('*, historico_ofertas(titulo, item_id)')
-    .eq('status', 'pendente')
-    .order('criado_em', { ascending: true })
-    .limit(60);
+  const [pendentesRes, recentesRes] = await Promise.all([
+    supabaseAdmin
+      .from('fila_disparos')
+      .select('*, historico_ofertas(titulo, item_id, marketplace)')
+      .eq('status', 'pendente')
+      .order('criado_em', { ascending: true })
+      .limit(150),
+    supabaseAdmin
+      .from('fila_disparos')
+      .select('id, mensagem_formatada, criado_em, enviado_em, historico_ofertas(titulo, item_id, marketplace)')
+      .eq('status', 'enviado')
+      .order('enviado_em', { ascending: false })
+      .limit(30),
+  ]);
 
-  if (error) {
-    throw new Error(`Erro ao buscar fila_disparos: ${error.message}`);
+  if (pendentesRes.error) {
+    throw new Error(`Erro ao buscar fila_disparos: ${pendentesRes.error.message}`);
   }
 
-  const pendentes = (data ?? []) as FilaComTitulo[];
-  const lote = selecionarLotePorHorario(pendentes, gruposPermitidos, limiteSeguro);
+  const pendentes = (pendentesRes.data ?? []) as FilaComDetalhes[];
+  const enviadosRecentes = (recentesRes.data ?? []) as ItemFilaDiversidade[];
+
+  const { selecionados: lote, puladosPorRepeticao } =
+    selecionarLoteComDiversidade(pendentes, {
+      gruposTodos: config.gruposBusca,
+      gruposPermitidos,
+      enviadosRecentes,
+      limite: limiteSeguro,
+      diversidadeAtiva: config.diversidadeAtiva,
+      cooldownProdutoHoras: config.cooldownProdutoHoras,
+      janelaSemRepetir: config.janelaSemRepetir,
+    });
 
   if (lote.length === 0) {
     return {
@@ -123,11 +101,17 @@ export async function processarFilaDisparos(
       processadas: 0,
       enviadas: 0,
       falhas: 0,
+      puladosPorRepeticao,
+      interrompidoPorErros: false,
+      antiSpamAtivo: config.antiSpamAtivo,
+      diversidadeAtiva: config.diversidadeAtiva,
     };
   }
 
   let enviadas = 0;
   let falhas = 0;
+  let falhasConsecutivas = 0;
+  let interrompidoPorErros = false;
 
   for (let i = 0; i < lote.length; i++) {
     const item = lote[i];
@@ -177,12 +161,17 @@ export async function processarFilaDisparos(
       mensagemFinal,
       imagemFinal,
       config.whatsappTargetJid,
+      {
+        simularDigitando: config.antiSpamAtivo,
+        variarTexto: config.antiSpamAtivo,
+      },
     );
 
     const tentativas = item.tentativas + 1;
 
     if (resultado.ok) {
       enviadas += 1;
+      falhasConsecutivas = 0;
       await supabaseAdmin
         .from('fila_disparos')
         .update({
@@ -194,6 +183,7 @@ export async function processarFilaDisparos(
         .eq('id', item.id);
     } else {
       falhas += 1;
+      falhasConsecutivas += 1;
       const statusFinal = tentativas >= MAX_TENTATIVAS ? 'erro' : 'pendente';
       await supabaseAdmin
         .from('fila_disparos')
@@ -203,17 +193,33 @@ export async function processarFilaDisparos(
           erro_log: resultado.erro ?? 'Erro desconhecido ao enviar WhatsApp',
         })
         .eq('id', item.id);
+
+      // Circuit breaker anti-bloqueio: interrompe o lote se a API falhar em sequência
+      if (config.antiSpamAtivo && falhasConsecutivas >= MAX_FALHAS_CONSECUTIVAS) {
+        interrompidoPorErros = true;
+        console.warn(
+          '[Anti-Spam] Lote interrompido automaticamente após falhas consecutivas no WhatsApp.',
+        );
+        break;
+      }
     }
 
     if (i < lote.length - 1) {
-      await aguardar(INTERVALO_ENTRE_MENSAGENS_MS);
+      const esperaMs = config.antiSpamAtivo
+        ? sortearAtrasoMs(config.delayMinSegundos, config.delayMaxSegundos)
+        : INTERVALO_PADRAO_MS;
+      await aguardar(esperaMs);
     }
   }
 
   return {
     faixaHorario: nomeFaixa,
-    processadas: lote.length,
+    processadas: enviadas + falhas,
     enviadas,
     falhas,
+    puladosPorRepeticao,
+    interrompidoPorErros,
+    antiSpamAtivo: config.antiSpamAtivo,
+    diversidadeAtiva: config.diversidadeAtiva,
   };
 }

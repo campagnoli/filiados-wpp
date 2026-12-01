@@ -88,6 +88,14 @@ interface StatusResponse {
     silencioAtivo?: boolean;
     silencioInicio?: number;
     silencioFim?: number;
+    antiSpamAtivo?: boolean;
+    delayMinSegundos?: number;
+    delayMaxSegundos?: number;
+    limiteHoraEnvios?: number;
+    limiteDiarioEnvios?: number;
+    diversidadeAtiva?: boolean;
+    cooldownProdutoHoras?: number;
+    janelaSemRepetir?: number;
     geminiCopyAtiva?: boolean;
     geminiInstrucaoExtra?: string;
     geminiModelo?: string;
@@ -373,6 +381,14 @@ export function ConfigDashboard() {
   const [silencioAtivo, setSilencioAtivo] = useState(false);
   const [silencioInicio, setSilencioInicio] = useState(23);
   const [silencioFim, setSilencioFim] = useState(7);
+  const [antiSpamAtivo, setAntiSpamAtivo] = useState(true);
+  const [delayMinSegundos, setDelayMinSegundos] = useState(4);
+  const [delayMaxSegundos, setDelayMaxSegundos] = useState(10);
+  const [limiteHoraEnvios, setLimiteHoraEnvios] = useState(12);
+  const [limiteDiarioEnvios, setLimiteDiarioEnvios] = useState(80);
+  const [diversidadeAtiva, setDiversidadeAtiva] = useState(true);
+  const [cooldownProdutoHoras, setCooldownProdutoHoras] = useState(4);
+  const [janelaSemRepetir, setJanelaSemRepetir] = useState(8);
   const [geminiCopyAtiva, setGeminiCopyAtiva] = useState(true);
   const [geminiInstrucaoExtra, setGeminiInstrucaoExtra] = useState('');
   const [geminiModelo, setGeminiModelo] = useState('gemini-3.5-flash-lite');
@@ -485,6 +501,30 @@ export function ConfigDashboard() {
     }
     if (typeof json.regras.silencioFim === 'number') {
       setSilencioFim(json.regras.silencioFim);
+    }
+    if (typeof json.regras.antiSpamAtivo === 'boolean') {
+      setAntiSpamAtivo(json.regras.antiSpamAtivo);
+    }
+    if (typeof json.regras.delayMinSegundos === 'number') {
+      setDelayMinSegundos(json.regras.delayMinSegundos);
+    }
+    if (typeof json.regras.delayMaxSegundos === 'number') {
+      setDelayMaxSegundos(json.regras.delayMaxSegundos);
+    }
+    if (typeof json.regras.limiteHoraEnvios === 'number') {
+      setLimiteHoraEnvios(json.regras.limiteHoraEnvios);
+    }
+    if (typeof json.regras.limiteDiarioEnvios === 'number') {
+      setLimiteDiarioEnvios(json.regras.limiteDiarioEnvios);
+    }
+    if (typeof json.regras.diversidadeAtiva === 'boolean') {
+      setDiversidadeAtiva(json.regras.diversidadeAtiva);
+    }
+    if (typeof json.regras.cooldownProdutoHoras === 'number') {
+      setCooldownProdutoHoras(json.regras.cooldownProdutoHoras);
+    }
+    if (typeof json.regras.janelaSemRepetir === 'number') {
+      setJanelaSemRepetir(json.regras.janelaSemRepetir);
     }
     if (typeof json.regras.geminiCopyAtiva === 'boolean') {
       setGeminiCopyAtiva(json.regras.geminiCopyAtiva);
@@ -1101,6 +1141,14 @@ export function ConfigDashboard() {
           silencioAtivo,
           silencioInicio,
           silencioFim,
+          antiSpamAtivo,
+          delayMinSegundos,
+          delayMaxSegundos,
+          limiteHoraEnvios,
+          limiteDiarioEnvios,
+          diversidadeAtiva,
+          cooldownProdutoHoras,
+          janelaSemRepetir,
           geminiCopyAtiva,
           geminiInstrucaoExtra,
           geminiModelo,
@@ -2539,6 +2587,204 @@ export function ConfigDashboard() {
               </div>
             </div>
 
+            {/* PROTEÇÃO ANTI-BLOQUEIO (ANTI-SPAM WHATSAPP) */}
+            <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-5 space-y-4">
+              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <p className="text-sm font-semibold text-zinc-900">
+                      Proteção Anti-Bloqueio (Anti-Spam WhatsApp)
+                    </p>
+                    <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                      Recomendado
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-zinc-600">
+                    Simula &ldquo;digitando...&rdquo; proporcional ao texto, usa atrasos aleatórios (jitter), varia chamadas de link e interrompe o lote automaticamente em caso de falhas consecutivas.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAntiSpamAtivo((prev) => !prev)}
+                  className={`w-fit shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                    antiSpamAtivo
+                      ? 'bg-emerald-700 text-white'
+                      : 'bg-zinc-200 text-zinc-700'
+                  }`}
+                >
+                  {antiSpamAtivo ? 'Proteção Ativa' : 'Desativada'}
+                </button>
+              </div>
+
+              {antiSpamAtivo && (
+                <div className="grid gap-4 border-t border-emerald-200/60 pt-4 sm:grid-cols-2 lg:grid-cols-4">
+                  <div>
+                    <label
+                      htmlFor="delay-min-seg"
+                      className="block text-xs font-medium text-zinc-800"
+                    >
+                      Atraso mínimo entre msgs (s)
+                    </label>
+                    <p className="mt-0.5 text-[11px] text-zinc-500">
+                      Pausa mínima aleatória (1–30s).
+                    </p>
+                    <input
+                      id="delay-min-seg"
+                      type="number"
+                      min={1}
+                      max={30}
+                      value={delayMinSegundos}
+                      onChange={(e) => setDelayMinSegundos(Number(e.target.value))}
+                      className="mt-2 w-full rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm text-zinc-900 focus:border-[#162C4E] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="delay-max-seg"
+                      className="block text-xs font-medium text-zinc-800"
+                    >
+                      Atraso máximo entre msgs (s)
+                    </label>
+                    <p className="mt-0.5 text-[11px] text-zinc-500">
+                      Pausa máxima aleatória (2–45s).
+                    </p>
+                    <input
+                      id="delay-max-seg"
+                      type="number"
+                      min={2}
+                      max={45}
+                      value={delayMaxSegundos}
+                      onChange={(e) => setDelayMaxSegundos(Number(e.target.value))}
+                      className="mt-2 w-full rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm text-zinc-900 focus:border-[#162C4E] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="limite-hora"
+                      className="block text-xs font-medium text-zinc-800"
+                    >
+                      Limite de envios por hora
+                    </label>
+                    <p className="mt-0.5 text-[11px] text-zinc-500">
+                      Use 0 para ilimitado (rec.: 8–15).
+                    </p>
+                    <input
+                      id="limite-hora"
+                      type="number"
+                      min={0}
+                      max={120}
+                      value={limiteHoraEnvios}
+                      onChange={(e) => setLimiteHoraEnvios(Number(e.target.value))}
+                      className="mt-2 w-full rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm text-zinc-900 focus:border-[#162C4E] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="limite-dia"
+                      className="block text-xs font-medium text-zinc-800"
+                    >
+                      Limite de envios por dia
+                    </label>
+                    <p className="mt-0.5 text-[11px] text-zinc-500">
+                      Use 0 para ilimitado (rec.: 50–100).
+                    </p>
+                    <input
+                      id="limite-dia"
+                      type="number"
+                      min={0}
+                      max={500}
+                      value={limiteDiarioEnvios}
+                      onChange={(e) => setLimiteDiarioEnvios(Number(e.target.value))}
+                      className="mt-2 w-full rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm text-zinc-900 focus:border-[#162C4E] focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* DIVERSIDADE E ANTI-REPETIÇÃO DE OFERTAS */}
+            <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/40 p-5 space-y-4">
+              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <p className="text-sm font-semibold text-zinc-900">
+                      Diversidade e Anti-Repetição de Ofertas
+                    </p>
+                    <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-semibold text-indigo-800">
+                      Vitrine Variada
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-zinc-600">
+                    Evita enviar promoções repetidas em sequência (ex.: vários jogos de talheres ou tapetes seguidos), alternando automaticamente produtos, grupos e marketplaces.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDiversidadeAtiva((prev) => !prev)}
+                  className={`w-fit shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                    diversidadeAtiva
+                      ? 'bg-[#162C4E] text-white'
+                      : 'bg-zinc-200 text-zinc-700'
+                  }`}
+                >
+                  {diversidadeAtiva ? 'Diversidade Ativa' : 'Desativada'}
+                </button>
+              </div>
+
+              {diversidadeAtiva && (
+                <div className="grid gap-4 border-t border-indigo-200/60 pt-4 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="cooldown-produto"
+                      className="block text-xs font-medium text-zinc-800"
+                    >
+                      Cooldown para repetir produto semelhante (horas)
+                    </label>
+                    <p className="mt-0.5 text-[11px] text-zinc-500">
+                      Tempo mínimo antes de enviar outro item do mesmo termo/tipo (0–72h).
+                    </p>
+                    <input
+                      id="cooldown-produto"
+                      type="number"
+                      min={0}
+                      max={72}
+                      value={cooldownProdutoHoras}
+                      onChange={(e) =>
+                        setCooldownProdutoHoras(Number(e.target.value))
+                      }
+                      className="mt-2 w-32 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm text-zinc-900 focus:border-[#162C4E] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="janela-sem-repetir"
+                      className="block text-xs font-medium text-zinc-800"
+                    >
+                      Mínimo de mensagens diferentes antes de repetir
+                    </label>
+                    <p className="mt-0.5 text-[11px] text-zinc-500">
+                      Quantas outras ofertas devem sair antes de repetir o mesmo produto (0–40).
+                    </p>
+                    <input
+                      id="janela-sem-repetir"
+                      type="number"
+                      min={0}
+                      max={40}
+                      value={janelaSemRepetir}
+                      onChange={(e) =>
+                        setJanelaSemRepetir(Number(e.target.value))
+                      }
+                      className="mt-2 w-32 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm text-zinc-900 focus:border-[#162C4E] focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
             <div className="rounded-lg border border-zinc-200 bg-white p-4 text-xs text-zinc-600 space-y-1">
               <p className="font-semibold text-zinc-800">Resumo da regra configurada:</p>
               <p>
@@ -2549,6 +2795,21 @@ export function ConfigDashboard() {
                     : `${intervaloDisparoMinutos} minuto(s)`}
                 </strong>{' '}
                 ({enviarComImagem ? 'com foto' : 'somente texto'}).
+              </p>
+              <p>
+                Anti-bloqueio:{' '}
+                <strong>
+                  {antiSpamAtivo
+                    ? `Ativo (digitando..., pausa ${delayMinSegundos}–${delayMaxSegundos}s, máx. ${limiteHoraEnvios || '∞'}/h e ${limiteDiarioEnvios || '∞'}/dia)`
+                    : 'Desativado'}
+                </strong>{' '}
+                · Diversidade:{' '}
+                <strong>
+                  {diversidadeAtiva
+                    ? `Ativa (cooldown ${cooldownProdutoHoras}h ou ${janelaSemRepetir} msgs)`
+                    : 'Desativada'}
+                </strong>
+                .
               </p>
             </div>
 
