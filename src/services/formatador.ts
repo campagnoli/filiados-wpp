@@ -19,6 +19,8 @@ export interface OpcoesFormatacao {
   ehMenorHistorico?: boolean;
   quedaDePreco?: boolean;
   precoAnteriorHistorico?: number | null;
+  cupom?: string | null;
+  observacao?: string | null;
 }
 
 /**
@@ -55,12 +57,24 @@ export function formatarMensagemOferta(
     linhas.push(`❌ De: ~${formatarMoedaBRL(precoDe)}~`);
   }
 
-  linhas.push(
-    `✅ Por: *${formatarMoedaBRL(oferta.preco_atual)}* (*${oferta.percentual_desconto}% OFF*)`,
-    '',
-    `🛒 *Compre aqui:*`,
-    oferta.url_afiliado,
-  );
+  const sufixoDesconto =
+    oferta.percentual_desconto > 0
+      ? ` (*${oferta.percentual_desconto}% OFF*)`
+      : '';
+
+  linhas.push(`✅ Por: *${formatarMoedaBRL(oferta.preco_atual)}*${sufixoDesconto}`);
+
+  const cupomLimpo = opcoes.cupom?.trim();
+  if (cupomLimpo) {
+    linhas.push(`🎟️ Cupom: *${cupomLimpo}*`);
+  }
+
+  const obsLimpa = opcoes.observacao?.trim();
+  if (obsLimpa) {
+    linhas.push(`💬 ${obsLimpa}`);
+  }
+
+  linhas.push('', `🛒 *Compre aqui:*`, oferta.url_afiliado);
 
   return linhas.join('\n');
 }

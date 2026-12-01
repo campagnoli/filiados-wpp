@@ -21,7 +21,7 @@ interface MercadoLivreTokenCache {
 
 let cachedMlToken: MercadoLivreTokenCache | null = null;
 
-async function obterAccessTokenMercadoLivre(): Promise<string | null> {
+export async function obterAccessTokenMercadoLivre(): Promise<string | null> {
   const staticToken = process.env.ML_ACCESS_TOKEN?.trim();
   if (staticToken) {
     return staticToken;
@@ -79,7 +79,7 @@ async function obterAccessTokenMercadoLivre(): Promise<string | null> {
   }
 }
 
-function buildAffiliateUrl(cleanUrl: string): string {
+export function buildAffiliateUrlMercadoLivre(cleanUrl: string): string {
   const tag = process.env.ML_AFFILIATE_TAG?.trim();
   const tool = process.env.ML_AFFILIATE_TOOL?.trim();
 
@@ -87,7 +87,8 @@ function buildAffiliateUrl(cleanUrl: string): string {
     return cleanUrl;
   }
 
-  return `${cleanUrl}?matt_word=${encodeURIComponent(tag)}&matt_tool=${encodeURIComponent(tool)}`;
+  const separador = cleanUrl.includes('?') ? '&' : '?';
+  return `${cleanUrl}${separador}matt_word=${encodeURIComponent(tag)}&matt_tool=${encodeURIComponent(tool)}`;
 }
 
 function formatHighResImage(thumbnail: string | undefined): string | null {
@@ -170,7 +171,7 @@ export async function capturarMercadoLivre(
         item_id: item.id,
         titulo: item.title.trim(),
         url_original: urlOriginal,
-        url_afiliado: buildAffiliateUrl(urlOriginal),
+        url_afiliado: buildAffiliateUrlMercadoLivre(urlOriginal),
         imagem_url: formatHighResImage(item.thumbnail),
         preco_anterior: Number(item.original_price.toFixed(2)),
         preco_atual: Number(item.price.toFixed(2)),
