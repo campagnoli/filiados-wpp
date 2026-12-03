@@ -8,6 +8,8 @@ import {
 import { capturarTodasOfertas } from '@/services/marketplaces';
 import { processarEDeduplicarOfertas } from '@/services/ofertas/deduplicador';
 
+export const maxDuration = 60;
+
 export async function GET(request: Request) {
   if (!(await isAdminOrCronAuthorized(request))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });

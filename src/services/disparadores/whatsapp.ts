@@ -42,12 +42,13 @@ export function getEvolutionConfig(): EvolutionConfig | null {
 }
 
 /**
- * Calcula um tempo de digitação realista (2,2s a 5,2s) proporcional ao texto + jitter aleatório.
+ * Calcula um tempo de digitação realista (1,8s a 3,4s) proporcional ao texto + jitter aleatório,
+ * mantendo o lote seguro abaixo do timeout de 30s do cron-job.org.
  */
 export function calcularTempoDigitacaoMs(mensagem: string): number {
-  const base = Math.min(3400, Math.max(1800, mensagem.length * 14));
-  const jitter = Math.floor(Math.random() * 1800) + 400;
-  return Math.min(5200, base + jitter);
+  const base = Math.min(2400, Math.max(1400, mensagem.length * 10));
+  const jitter = Math.floor(Math.random() * 1000) + 300;
+  return Math.min(3400, base + jitter);
 }
 
 /**
@@ -61,10 +62,6 @@ export function aplicarVariacaoAntiSpam(mensagem: string): string {
     VARIACOES_CTA[Math.floor(Math.random() * VARIACOES_CTA.length)] ??
     '🛒 *Compre aqui:*';
   return mensagem.replace('🛒 *Compre aqui:*', escolhido);
-}
-
-function aguardar(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /**
@@ -90,7 +87,7 @@ async function enviarPresencaDigitando(
         delay: duracaoMs,
         presence: 'composing',
       }),
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(2000),
     });
   } catch {
     // Algumas versões/configurações da Evolution API não expõem sendPresence; segue normalmente.
@@ -159,15 +156,12 @@ export async function enviarMensagemWhatsApp(
 
   if (opcoes?.simularDigitando) {
     tempoDigitacaoMs = calcularTempoDigitacaoMs(textoFinal);
+    // Dispara presença "composing" e deixa a Evolution API aplicar o `delay` nativo
+    // sem dormir duas vezes (evita estourar o timeout de 30s do cron-job.org).
     await enviarPresencaDigitando(config, targetJid, tempoDigitacaoMs);
-    // Aguarda uma fração humana antes de disparar o payload (Evolution v2 também aplica `delay`)
-    const pausaPreEnvio = Math.min(2500, Math.round(tempoDigitacaoMs * 0.55));
-    await aguardar(pausaPreEnvio);
   }
 
-  const delayEvolution = opcoes?.simularDigitando
-    ? Math.max(1200, Math.round(tempoDigitacaoMs * 0.45))
-    : undefined;
+  const delayEvolution = opcoes?.simularDigitando ? tempoDigitacaoMs : undefined;
 
   if (imagemUrl?.trim()) {
     const mediaBody: Record<string, unknown> = {

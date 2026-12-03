@@ -8,6 +8,8 @@ import {
 import { supabaseAdmin } from '@/lib/supabase';
 import { processarFilaDisparos } from '@/services/ofertas/processarFila';
 
+export const maxDuration = 60;
+
 function obterInicioDiaBrasiliaIso(): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/Sao_Paulo',

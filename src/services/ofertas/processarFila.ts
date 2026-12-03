@@ -15,6 +15,11 @@ import type { FilaDisparoRow } from '@/types/ofertas';
 const MAX_TENTATIVAS = 3;
 const INTERVALO_PADRAO_MS = 1500;
 const MAX_FALHAS_CONSECUTIVAS = 2;
+/**
+ * Orçamento máximo de tempo por chamada do cron (22s) para garantir resposta HTTP 200
+ * bem abaixo do timeout de 30s do cron-job.org (evitando desativação automática do job).
+ */
+const ORCAMENTO_TEMPO_MS = 22_000;
 
 export interface ResumoProcessamentoFila {
   faixaHorario: string;
@@ -23,6 +28,8 @@ export interface ResumoProcessamentoFila {
   falhas: number;
   puladosPorRepeticao: number;
   interrompidoPorErros: boolean;
+  parcialPorTempo: boolean;
+  duracaoMs: number;
   antiSpamAtivo: boolean;
   diversidadeAtiva: boolean;
 }
@@ -54,6 +61,7 @@ function sortearAtrasoMs(minSegundos: number, maxSegundos: number): number {
 export async function processarFilaDisparos(
   limite = 5,
 ): Promise<ResumoProcessamentoFila> {
+  const inicioMs = Date.now();
   const limiteSeguro = Math.max(1, Math.min(limite, 15));
   const config = await obterConfiguracoesAtivas();
   const { grupos: gruposPermitidos, faixaAtiva } = obterGruposParaHorarioEnvio(
@@ -126,29 +134,52 @@ export async function processarFilaDisparos(
       falhas: 0,
       puladosPorRepeticao,
       interrompidoPorErros: false,
+      parcialPorTempo: false,
+      duracaoMs: Date.now() - inicioMs,
       antiSpamAtivo: config.antiSpamAtivo,
       diversidadeAtiva: config.diversidadeAtiva,
     };
   }
 
+  // Gera todas as chamadas criativas do Gemini em paralelo (reduz de ~9s para ~2s no lote)
+  const chamadasGemini = config.geminiCopyAtiva
+    ? await Promise.all(
+        lote.map((item) =>
+          item.historico_ofertas?.titulo
+            ? gerarChamadaGemini(item.historico_ofertas.titulo, {
+                modelo: config.geminiModelo,
+                apiKey: config.geminiApiKey,
+                instrucaoExtra: config.geminiInstrucaoExtra,
+              })
+            : Promise.resolve(null),
+        ),
+      )
+    : lote.map(() => null);
+
   let enviadas = 0;
   let falhas = 0;
   let falhasConsecutivas = 0;
   let interrompidoPorErros = false;
+  let parcialPorTempo = false;
+  let registrouOkGemini = false;
+  let registrouErroGemini = false;
 
   for (let i = 0; i < lote.length; i++) {
+    // Após enviar ao menos 1 mensagem, respeita o orçamento de 22s para não estourar
+    // o timeout de 30s do cron-job.org (o restante fica pendente para o próximo ciclo).
+    if (i > 0 && Date.now() - inicioMs >= ORCAMENTO_TEMPO_MS) {
+      parcialPorTempo = true;
+      break;
+    }
+
     const item = lote[i];
     let textoBase = item.mensagem_formatada;
+    const chamada = chamadasGemini[i];
 
-    if (config.geminiCopyAtiva && item.historico_ofertas?.titulo) {
-      const chamada = await gerarChamadaGemini(item.historico_ofertas.titulo, {
-        modelo: config.geminiModelo,
-        apiKey: config.geminiApiKey,
-        instrucaoExtra: config.geminiInstrucaoExtra,
-      });
-
+    if (chamada && item.historico_ofertas?.titulo) {
       if (chamada.texto) {
-        if (config.geminiUltimoErro) {
+        if (config.geminiUltimoErro && !registrouOkGemini) {
+          registrouOkGemini = true;
           void registrarErroGemini(null);
         }
 
@@ -170,7 +201,8 @@ export async function processarFilaDisparos(
             );
           }
         }
-      } else if (chamada.erro) {
+      } else if (chamada.erro && !registrouErroGemini) {
+        registrouErroGemini = true;
         void registrarErroGemini(chamada.erro);
       }
     }
@@ -231,6 +263,15 @@ export async function processarFilaDisparos(
       const esperaMs = config.antiSpamAtivo
         ? sortearAtrasoMs(config.delayMinSegundos, config.delayMaxSegundos)
         : INTERVALO_PADRAO_MS;
+      const tempoRestanteMs = ORCAMENTO_TEMPO_MS - (Date.now() - inicioMs);
+
+      // Se a espera + próximo envio (estimado em 4s) estourar o orçamento de 22s,
+      // encerra limpo agora para devolver HTTP 200 rápido ao cron-job.org.
+      if (tempoRestanteMs < esperaMs + 4000) {
+        parcialPorTempo = true;
+        break;
+      }
+
       await aguardar(esperaMs);
     }
   }
@@ -242,6 +283,8 @@ export async function processarFilaDisparos(
     falhas,
     puladosPorRepeticao,
     interrompidoPorErros,
+    parcialPorTempo,
+    duracaoMs: Date.now() - inicioMs,
     antiSpamAtivo: config.antiSpamAtivo,
     diversidadeAtiva: config.diversidadeAtiva,
   };

@@ -65,9 +65,21 @@ interface StatusResponse {
     filaPendente: number;
     filaEnviado: number;
     filaErro: number;
+    enviadosNaHora?: number;
+    enviadosHoje?: number;
     ultimoEnvioEm: string | null;
     ultimaCapturaEm: string | null;
     bancoConectado: boolean;
+  };
+  diagnosticoDisparo?: {
+    estado:
+      | 'ativo'
+      | 'pausado_manual'
+      | 'silencio'
+      | 'limite_hora'
+      | 'limite_dia'
+      | 'fila_vazia';
+    mensagem: string;
   };
   regras: {
     gruposBusca: GrupoBusca[];
@@ -1778,6 +1790,36 @@ export function ConfigDashboard() {
                   </button>
                 </div>
               </div>
+
+              {statusData?.diagnosticoDisparo && (
+                <div
+                  className={`flex flex-col justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-xs sm:flex-row sm:items-center ${
+                    statusData.diagnosticoDisparo.estado === 'ativo'
+                      ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900'
+                      : statusData.diagnosticoDisparo.estado === 'silencio' ||
+                          statusData.diagnosticoDisparo.estado === 'limite_hora' ||
+                          statusData.diagnosticoDisparo.estado === 'limite_dia'
+                        ? 'border-amber-200 bg-amber-50 text-amber-900'
+                        : 'border-zinc-200 bg-zinc-50 text-zinc-700'
+                  }`}
+                >
+                  <span>
+                    <strong>Status do disparador:</strong>{' '}
+                    {statusData.diagnosticoDisparo.mensagem}
+                  </span>
+                  {(statusData.diagnosticoDisparo.estado === 'limite_hora' ||
+                    statusData.diagnosticoDisparo.estado === 'limite_dia' ||
+                    statusData.diagnosticoDisparo.estado === 'silencio') && (
+                    <button
+                      type="button"
+                      onClick={() => handleTrocarAba('cadencia')}
+                      className="w-fit shrink-0 rounded-md border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                    >
+                      Ajustar em Cadência
+                    </button>
+                  )}
+                </div>
+              )}
 
               {erroPausa && (
                 <div className="rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700">

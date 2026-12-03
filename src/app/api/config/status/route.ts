@@ -1,7 +1,24 @@
 import { NextResponse } from 'next/server';
 import { isAdminOrCronAuthorized } from '@/lib/auth';
-import { obterConfiguracoesAtivas } from '@/lib/configuracoes';
+import {
+  horarioPertenceAFaixa,
+  obterConfiguracoesAtivas,
+  obterHoraAtualBrasilia,
+} from '@/lib/configuracoes';
 import { supabaseAdmin } from '@/lib/supabase';
+
+function obterInicioDiaBrasiliaIso(): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const y = parts.find((p) => p.type === 'year')?.value ?? '2026';
+  const m = parts.find((p) => p.type === 'month')?.value ?? '01';
+  const d = parts.find((p) => p.type === 'day')?.value ?? '01';
+  return `${y}-${m}-${d}T00:00:00-03:00`;
+}
 
 export async function GET(request: Request) {
   if (!(await isAdminOrCronAuthorized(request))) {
@@ -47,12 +64,17 @@ export async function GET(request: Request) {
     filaPendente: 0,
     filaEnviado: 0,
     filaErro: 0,
+    enviadosNaHora: 0,
+    enviadosHoje: 0,
     ultimoEnvioEm: null as string | null,
     ultimaCapturaEm: null as string | null,
     bancoConectado: false,
   };
 
   try {
+    const umaHoraAtrasIso = new Date(Date.now() - 3_600_000).toISOString();
+    const inicioDiaIso = obterInicioDiaBrasiliaIso();
+
     const [
       historicoRes,
       pendenteRes,
@@ -60,6 +82,8 @@ export async function GET(request: Request) {
       erroRes,
       ultimoEnvioRes,
       ultimaCapturaRes,
+      enviadosHoraRes,
+      enviadosDiaRes,
     ] = await Promise.all([
       supabaseAdmin
         .from('historico_ofertas')
@@ -91,6 +115,16 @@ export async function GET(request: Request) {
         .order('atualizado_em', { ascending: false })
         .limit(1)
         .maybeSingle(),
+      supabaseAdmin
+        .from('fila_disparos')
+        .select('id', { count: 'exact', head: true })
+        .eq('status', 'enviado')
+        .gte('enviado_em', umaHoraAtrasIso),
+      supabaseAdmin
+        .from('fila_disparos')
+        .select('id', { count: 'exact', head: true })
+        .eq('status', 'enviado')
+        .gte('enviado_em', inicioDiaIso),
     ]);
 
     if (!historicoRes.error) {
@@ -99,6 +133,8 @@ export async function GET(request: Request) {
         filaPendente: pendenteRes.count ?? 0,
         filaEnviado: enviadoRes.count ?? 0,
         filaErro: erroRes.count ?? 0,
+        enviadosNaHora: enviadosHoraRes.count ?? 0,
+        enviadosHoje: enviadosDiaRes.count ?? 0,
         ultimoEnvioEm: (ultimoEnvioRes.data?.enviado_em as string | null) ?? null,
         ultimaCapturaEm:
           (ultimaCapturaRes.data?.atualizado_em as string | null) ?? null,
@@ -115,9 +151,67 @@ export async function GET(request: Request) {
 
   integracoes.gemini = regrasCompletas.geminiKeyConfigurada;
 
+  let diagnosticoDisparo: {
+    estado:
+      | 'ativo'
+      | 'pausado_manual'
+      | 'silencio'
+      | 'limite_hora'
+      | 'limite_dia'
+      | 'fila_vazia';
+    mensagem: string;
+  } = {
+    estado: 'ativo',
+    mensagem: `Pronto para disparar (${metricas.enviadosNaHora}/${regrasCompletas.limiteHoraEnvios || '∞'} na última hora · ${metricas.enviadosHoje}/${regrasCompletas.limiteDiarioEnvios || '∞'} hoje).`,
+  };
+
+  if (!regrasCompletas.enviosAtivos) {
+    diagnosticoDisparo = {
+      estado: 'pausado_manual',
+      mensagem: 'Envios pausados manualmente no painel.',
+    };
+  } else if (
+    regrasCompletas.silencioAtivo &&
+    horarioPertenceAFaixa(
+      obterHoraAtualBrasilia(),
+      regrasCompletas.silencioInicio,
+      regrasCompletas.silencioFim,
+    )
+  ) {
+    const retomaHora = (regrasCompletas.silencioFim + 1) % 24;
+    diagnosticoDisparo = {
+      estado: 'silencio',
+      mensagem: `Horário de silêncio ativo (${regrasCompletas.silencioInicio}h às ${regrasCompletas.silencioFim}h59 Brasília). Envios retomam às ${String(retomaHora).padStart(2, '0')}h.`,
+    };
+  } else if (
+    regrasCompletas.antiSpamAtivo &&
+    regrasCompletas.limiteDiarioEnvios > 0 &&
+    metricas.enviadosHoje >= regrasCompletas.limiteDiarioEnvios
+  ) {
+    diagnosticoDisparo = {
+      estado: 'limite_dia',
+      mensagem: `Limite diário anti-spam atingido (${metricas.enviadosHoje}/${regrasCompletas.limiteDiarioEnvios} hoje). Aumente o teto em Cadência e Mensagem ou aguarde virar o dia.`,
+    };
+  } else if (
+    regrasCompletas.antiSpamAtivo &&
+    regrasCompletas.limiteHoraEnvios > 0 &&
+    metricas.enviadosNaHora >= regrasCompletas.limiteHoraEnvios
+  ) {
+    diagnosticoDisparo = {
+      estado: 'limite_hora',
+      mensagem: `Limite por hora atingido (${metricas.enviadosNaHora}/${regrasCompletas.limiteHoraEnvios} na última hora). Retoma automaticamente assim que liberar vaga.`,
+    };
+  } else if (metricas.filaPendente === 0) {
+    diagnosticoDisparo = {
+      estado: 'fila_vazia',
+      mensagem: 'Fila de disparos vazia no momento.',
+    };
+  }
+
   return NextResponse.json({
     integracoes,
     metricas,
+    diagnosticoDisparo,
     regras: regrasSeguras,
   });
 }
