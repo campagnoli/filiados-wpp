@@ -1606,21 +1606,55 @@ export function ConfigDashboard() {
 
   return (
     <div className="min-h-screen bg-zinc-50 text-zinc-900">
-      {/* Cabeçalho */}
-      <header className="border-b border-zinc-200 bg-white">
-        <div className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+      {/* Cabeçalho fixo com efeito vidro */}
+      <header className="sticky top-0 z-20 border-b border-zinc-200/80 bg-white/90 backdrop-blur-md">
+        <div className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <div className="flex items-center gap-3">
             <Image
               src="/icone.jpg"
-              alt="Filiados WPP"
-              width={36}
-              height={36}
-              className="h-9 w-9 shrink-0 rounded-lg object-cover"
+              alt="Gestão Tata Promos"
+              width={38}
+              height={38}
+              className="h-9.5 w-9.5 shrink-0 rounded-xl object-cover ring-1 ring-zinc-200"
             />
             <div className="min-w-0">
-              <h1 className="truncate text-base font-semibold tracking-tight text-zinc-900 sm:text-lg">
-                Gestão Tata Promos
-              </h1>
+              <div className="flex items-center gap-2">
+                <h1 className="truncate text-base font-semibold tracking-tight text-zinc-900 sm:text-lg">
+                  Gestão Tata Promos
+                </h1>
+                {statusData?.diagnosticoDisparo && (
+                  <span
+                    className={`hidden items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium sm:inline-flex ${
+                      statusData.diagnosticoDisparo.estado === 'ativo'
+                        ? 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20'
+                        : statusData.diagnosticoDisparo.estado === 'silencio'
+                          ? 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-600/20'
+                          : 'bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-600/20'
+                    }`}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        statusData.diagnosticoDisparo.estado === 'ativo'
+                          ? 'bg-emerald-500'
+                          : statusData.diagnosticoDisparo.estado === 'silencio'
+                            ? 'bg-indigo-500'
+                            : 'bg-amber-500'
+                      }`}
+                    />
+                    {statusData.diagnosticoDisparo.estado === 'ativo'
+                      ? 'Operando'
+                      : statusData.diagnosticoDisparo.estado === 'silencio'
+                        ? 'Silêncio'
+                        : statusData.diagnosticoDisparo.estado === 'limite_dia'
+                          ? 'Meta do dia batida'
+                          : statusData.diagnosticoDisparo.estado === 'limite_hora'
+                            ? 'Aguardando hora'
+                            : statusData.diagnosticoDisparo.estado === 'pausado_manual'
+                              ? 'Pausado'
+                              : 'Fila vazia'}
+                  </span>
+                )}
+              </div>
               <p className="truncate text-xs text-zinc-500">
                 Conectado como <strong className="text-zinc-700">{usuarioLogado.email}</strong> (Admin)
               </p>
@@ -1827,6 +1861,73 @@ export function ConfigDashboard() {
                 </div>
               )}
             </div>
+
+            {/* Barras de progresso de ritmo diário e por hora */}
+            {statusData && (limiteDiarioEnvios > 0 || limiteHoraEnvios > 0) && (
+              <div className="grid gap-4 sm:grid-cols-2">
+                {limiteDiarioEnvios > 0 && (
+                  <div className="rounded-xl border border-zinc-200 bg-white p-4 shadow-2xs">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-zinc-800">
+                        Meta de envios hoje
+                      </span>
+                      <span className="font-mono font-semibold text-[#162C4E]">
+                        {statusData.metricas.enviadosHoje ?? 0} / {limiteDiarioEnvios}
+                      </span>
+                    </div>
+                    <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-zinc-100">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-[#162C4E] to-emerald-600 transition-all duration-500"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.round(
+                              ((statusData.metricas.enviadosHoje ?? 0) /
+                                limiteDiarioEnvios) *
+                                100,
+                            ),
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                    <p className="mt-1.5 text-[11px] text-zinc-500">
+                      Distribuído ao longo do dia até o horário de silêncio ({silencioAtivo ? `${silencioInicio}h` : 'desativado'}).
+                    </p>
+                  </div>
+                )}
+
+                {limiteHoraEnvios > 0 && (
+                  <div className="rounded-xl border border-zinc-200 bg-white p-4 shadow-2xs">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-zinc-800">
+                        Ritmo na última hora (anti-spam)
+                      </span>
+                      <span className="font-mono font-semibold text-indigo-700">
+                        {statusData.metricas.enviadosNaHora ?? 0} / {limiteHoraEnvios}
+                      </span>
+                    </div>
+                    <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-zinc-100">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-indigo-600 to-sky-500 transition-all duration-500"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.round(
+                              ((statusData.metricas.enviadosNaHora ?? 0) /
+                                limiteHoraEnvios) *
+                                100,
+                            ),
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                    <p className="mt-1.5 text-[11px] text-zinc-500">
+                      Janela deslizante de 60 min · {mensagensPorExecucao} msg(s) a cada {intervaloDisparoMinutos} min.
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
               <div className="rounded-xl border border-zinc-200 bg-white p-4">
@@ -2825,6 +2926,59 @@ export function ConfigDashboard() {
                   </div>
                 </div>
               )}
+            </div>
+
+            {/* Prévia realista da mensagem no WhatsApp */}
+            <div className="rounded-xl border border-zinc-200 bg-[#EFEAE2] p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-zinc-700">
+                  Prévia no WhatsApp
+                </span>
+                <span className="rounded-full bg-white/80 px-2 py-0.5 text-[10px] font-medium text-zinc-600">
+                  {enviarComImagem ? 'Foto + Legenda' : 'Somente texto'}
+                </span>
+              </div>
+              <div className="max-w-md rounded-xl rounded-tl-none bg-white p-3 shadow-xs space-y-2 text-xs text-zinc-800">
+                {enviarComImagem && (
+                  <div className="flex h-28 items-center justify-center rounded-lg bg-zinc-100 text-[11px] font-medium text-zinc-400">
+                    📷 Imagem do produto (ex.: Air Fryer 4L)
+                  </div>
+                )}
+                <div className="whitespace-pre-line leading-relaxed">
+                  {geminiCopyAtiva ? (
+                    <p className="font-semibold text-zinc-900">
+                      ✨ Batata crocante em minutos e zero bagunça de óleo na cozinha! | Shopee
+                    </p>
+                  ) : (
+                    <p className="font-semibold text-zinc-900">
+                      🏷️ OFERTA ENCONTRADA! | Shopee
+                    </p>
+                  )}
+                  <p className="mt-1.5 text-zinc-500 line-through">
+                    ❌ De: R$ 349,90
+                  </p>
+                  <p className="font-semibold text-zinc-900">
+                    ✅ Por: R$ 219,90 (37% OFF)
+                  </p>
+                  <p className="text-emerald-700 font-medium">
+                    💸 Economia de R$ 130,00
+                  </p>
+                  <p className="mt-1.5 font-semibold text-zinc-900">
+                    {antiSpamAtivo ? '👉 Garanta aqui:' : '🛒 Compre aqui:'}
+                  </p>
+                  <p className="text-sky-700 underline">
+                    https://s.shopee.com.br/exemplo-oferta
+                  </p>
+                  {rodapeMensagem.trim() && (
+                    <p className="mt-2 border-t border-zinc-100 pt-1.5 text-zinc-600">
+                      {rodapeMensagem.trim()}
+                    </p>
+                  )}
+                </div>
+                <div className="text-right text-[10px] text-zinc-400">
+                  09:14 ✓✓
+                </div>
+              </div>
             </div>
 
             <div className="rounded-lg border border-zinc-200 bg-white p-4 text-xs text-zinc-600 space-y-1">

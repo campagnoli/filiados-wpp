@@ -17,6 +17,8 @@ export interface OpcoesGemini {
   modelo?: string;
   apiKey?: string | null;
   instrucaoExtra?: string;
+  precoAtual?: number | null;
+  percentualDesconto?: number | null;
 }
 
 /**
@@ -42,19 +44,42 @@ export async function gerarChamadaGemini(
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelo)}:generateContent`;
 
   const systemText = [
-    'Você é um especialista em copywriting para grupos de promoções no WhatsApp (Gestão Tata Promos).',
-    'Sua tarefa é transformar o título técnico de um produto em UMA frase curta, criativa, natural e chamativa que desperte desejo e agregue valor.',
-    'Exemplos de estilo:',
-    '- Jogo de toalhas -> "Para sair sequinho e confortável do banho!"',
-    '- Air Fryer -> "Batata crocante e refeições rápidas sem usar óleo!"',
-    '- Arranhador para gatos -> "Diversão garantida para o seu bichano e sofá protegido!"',
+    'Você é a redatora oficial do grupo VIP de promoções "Tata Promos" no WhatsApp.',
+    'Sua missão é transformar o título técnico de um produto em UMA chamada curta, humana, criativa e irresistível — como uma amiga indicando um achado real que vale muito a pena.',
+    '',
+    'Exemplos de chamadas excelentes:',
+    '- Jogo de toalhas banhão -> "Aquele banho com cara de hotel sem sair de casa!"',
+    '- Air Fryer 4L -> "Batata crocante em minutos e zero bagunça de óleo na cozinha!"',
+    '- Arranhador para gatos -> "Sofá salvo e gatinho feliz o dia inteiro!"',
+    '- Sérum Vitamina C -> "Pele iluminada e com viço de quem dormiu 8 horas!"',
+    '- Mop Giratório -> "Casa limpinha sem precisar torcer pano na mão!"',
+    '- Escova secadora rotativa -> "Efeito de salão em poucos minutos na frente do espelho!"',
+    '',
     'Regras obrigatórias:',
-    '- Responda APENAS com a frase final (máximo 110 caracteres).',
-    '- Não coloque aspas, não coloque preços, não coloque links, não use asteriscos.',
-    '- Escreva em português do Brasil natural e empolgante.',
+    '- Responda APENAS com a frase final (máximo 105 caracteres).',
+    '- Foque no benefício real, praticidade ou sensação de usar o produto.',
+    '- PROIBIDO usar clichês robóticos como "Imperdível!", "Aproveite já!", "Compre agora!", "Não perca!", "Oferta incrível!".',
+    '- Não coloque aspas, não coloque preços, não coloque links, não use asteriscos ou hashtags.',
+    '- Use português do Brasil leve, natural e espontâneo (sem exagerar em emojis — no máximo 1 ou nenhum).',
     opcoes.instrucaoExtra?.trim()
       ? `Instrução adicional do administrador: ${opcoes.instrucaoExtra.trim()}`
       : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const contextoExtra: string[] = [];
+  if (opcoes.percentualDesconto && opcoes.percentualDesconto >= 35) {
+    contextoExtra.push(`Desconto forte de ${opcoes.percentualDesconto}% OFF.`);
+  }
+  if (opcoes.precoAtual && opcoes.precoAtual > 0) {
+    contextoExtra.push(`Faixa de preço atual: R$ ${opcoes.precoAtual.toFixed(2)}.`);
+  }
+
+  const userPrompt = [
+    `Produto: ${tituloProduto}`,
+    contextoExtra.length > 0 ? `Contexto (não cite números na frase): ${contextoExtra.join(' ')}` : '',
+    'Escreva apenas a chamada criativa:',
   ]
     .filter(Boolean)
     .join('\n');
@@ -73,13 +98,13 @@ export async function gerarChamadaGemini(
         contents: [
           {
             role: 'user',
-            parts: [
-              {
-                text: `Crie uma chamada criativa para divulgar este produto: ${tituloProduto}`,
-              },
-            ],
+            parts: [{ text: userPrompt }],
           },
         ],
+        generationConfig: {
+          temperature: 0.85,
+          maxOutputTokens: 80,
+        },
       }),
       signal: AbortSignal.timeout(5000),
     });

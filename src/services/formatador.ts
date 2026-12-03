@@ -64,6 +64,11 @@ export function formatarMensagemOferta(
 
   linhas.push(`✅ Por: *${formatarMoedaBRL(oferta.preco_atual)}*${sufixoDesconto}`);
 
+  if (precoDe && precoDe - oferta.preco_atual >= 5) {
+    const economia = precoDe - oferta.preco_atual;
+    linhas.push(`💸 Economia de *${formatarMoedaBRL(economia)}*`);
+  }
+
   const cupomLimpo = opcoes.cupom?.trim();
   if (cupomLimpo) {
     linhas.push(`🎟️ Cupom: *${cupomLimpo}*`);

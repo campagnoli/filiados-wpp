@@ -39,6 +39,8 @@ interface FilaComDetalhes extends FilaDisparoRow {
     titulo?: string;
     item_id?: string;
     marketplace?: string;
+    ultimo_preco?: number;
+    percentual_desconto?: number;
   } | null;
 }
 
@@ -76,13 +78,13 @@ export async function processarFilaDisparos(
       // mesmo quando há milhares de itens antigos acumulados na fila.
       supabaseAdmin
         .from('fila_disparos')
-        .select('*, historico_ofertas(titulo, item_id, marketplace)')
+        .select('*, historico_ofertas(titulo, item_id, marketplace, ultimo_preco, percentual_desconto)')
         .eq('status', 'pendente')
         .order('criado_em', { ascending: false })
         .limit(800),
       supabaseAdmin
         .from('fila_disparos')
-        .select('*, historico_ofertas(titulo, item_id, marketplace)')
+        .select('*, historico_ofertas(titulo, item_id, marketplace, ultimo_preco, percentual_desconto)')
         .eq('status', 'pendente')
         .order('criado_em', { ascending: true })
         .limit(200),
@@ -150,6 +152,8 @@ export async function processarFilaDisparos(
                 modelo: config.geminiModelo,
                 apiKey: config.geminiApiKey,
                 instrucaoExtra: config.geminiInstrucaoExtra,
+                precoAtual: item.historico_ofertas.ultimo_preco,
+                percentualDesconto: item.historico_ofertas.percentual_desconto,
               })
             : Promise.resolve(null),
         ),
