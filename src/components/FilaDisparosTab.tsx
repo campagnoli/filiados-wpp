@@ -51,7 +51,8 @@ type FiltroFaixaPreco = 'todos' | 'ate50' | '50a150' | '150a500' | 'acima500';
 type FiltroImagem = 'todos' | 'com' | 'sem';
 type OrdenacaoFila =
   | 'recentes'
-  | 'previsao'
+  | 'disparo-asc'
+  | 'disparo-desc'
   | 'antigos'
   | 'maior-desconto'
   | 'menor-preco'
@@ -208,6 +209,7 @@ export function FilaDisparosTab({
   const [filtroFaixaPreco, setFiltroFaixaPreco] =
     useState<FiltroFaixaPreco>('todos');
   const [filtroTurno, setFiltroTurno] = useState<FiltroTurno>('todos');
+  const [filtroHoraDisparo, setFiltroHoraDisparo] = useState<string>('todos'); // 'todos' | '0'..'23'
   const [filtroImagem, setFiltroImagem] = useState<FiltroImagem>('todos');
   const [apenasMenorHistorico, setApenasMenorHistorico] = useState(false);
   const [apenasComRetentativa, setApenasComRetentativa] = useState(false);
@@ -237,11 +239,12 @@ export function FilaDisparosTab({
     [hojeYMD],
   );
 
-  // Previsão de horário de envio para itens pendentes
+  // Previsão de horário de envio para itens pendentes (calculada sempre que configPrevisao existir,
+  // para alimentar tanto o selo quanto o filtro/ordenação por hora do disparo)
   const previsoesPorId = useMemo(() => {
-    if (!mostrarPrevisao || !configPrevisao) return new Map();
+    if (!configPrevisao) return new Map();
     return calcularPrevisoesEnvio(itensFila, configPrevisao);
-  }, [mostrarPrevisao, configPrevisao, itensFila]);
+  }, [configPrevisao, itensFila]);
 
   // Mapa de cores por grupo
   const corPorGrupoId = useMemo(() => {
@@ -282,12 +285,25 @@ export function FilaDisparosTab({
         precoAtual <= menorHistorico &&
         desconto > 0;
 
+      // Horário do disparo: usa enviado_em real para já enviados, ou previsão para pendentes
+      const prevItem = previsoesPorId.get(item.id);
+      const disparoMs: number | null = item.enviado_em
+        ? new Date(item.enviado_em).getTime()
+        : (prevItem?.timestampMs ?? null);
+      const horaDisparoBR: number | null =
+        disparoMs !== null && Number.isFinite(disparoMs)
+          ? obterHoraBrasilia(new Date(disparoMs))
+          : null;
+
       return {
         item,
         grupos,
         grupoIds: grupos.map((g) => g.id),
         dataYMD,
         horaBR,
+        disparoMs:
+          disparoMs !== null && Number.isFinite(disparoMs) ? disparoMs : null,
+        horaDisparoBR,
         ehManual,
         precoAtual,
         precoAnterior,
@@ -295,7 +311,7 @@ export function FilaDisparosTab({
         ehMenorHistorico,
       };
     });
-  }, [itensFila, gruposBusca]);
+  }, [itensFila, gruposBusca, previsoesPorId]);
 
   // Contagens rápidas por grupo, marketplace e origem (sobre os itens carregados)
   const contagens = useMemo(() => {
@@ -308,6 +324,7 @@ export function FilaDisparosTab({
     };
     let manual = 0;
     let automatica = 0;
+    const porHoraDisparo: Record<number, number> = {};
 
     for (const entry of itensEnriquecidos) {
       if (entry.grupoIds.length === 0) {
@@ -323,9 +340,25 @@ export function FilaDisparosTab({
       }
       if (entry.ehManual) manual += 1;
       else automatica += 1;
+      if (entry.horaDisparoBR !== null) {
+        porHoraDisparo[entry.horaDisparoBR] =
+          (porHoraDisparo[entry.horaDisparoBR] ?? 0) + 1;
+      }
     }
 
-    return { porGrupo, semGrupo, porMarketplace, manual, automatica };
+    const horasDisparoDisponiveis = Object.keys(porHoraDisparo)
+      .map(Number)
+      .sort((a, b) => a - b);
+
+    return {
+      porGrupo,
+      semGrupo,
+      porMarketplace,
+      manual,
+      automatica,
+      porHoraDisparo,
+      horasDisparoDisponiveis,
+    };
   }, [itensEnriquecidos]);
 
   // Aplicação de todos os filtros + ordenação
@@ -406,6 +439,12 @@ export function FilaDisparosTab({
         if (filtroTurno === 'madrugada' && h > 5) return false;
       }
 
+      // 8b. Hora do disparo (real ou previsto)
+      if (filtroHoraDisparo !== 'todos') {
+        const horaAlvo = Number(filtroHoraDisparo);
+        if (entry.horaDisparoBR !== horaAlvo) return false;
+      }
+
       // 9. Imagem
       if (filtroImagem === 'com' && !item.imagem_url) return false;
       if (filtroImagem === 'sem' && Boolean(item.imagem_url)) return false;
@@ -428,14 +467,23 @@ export function FilaDisparosTab({
     const ordenados = [...filtrados];
     ordenados.sort((a, b) => {
       switch (ordenacao) {
-        case 'previsao': {
+        case 'disparo-asc': {
+          const ta = a.disparoMs ?? Number.MAX_SAFE_INTEGER;
+          const tb = b.disparoMs ?? Number.MAX_SAFE_INTEGER;
+          if (ta !== tb) return ta - tb;
           const pa = previsoesPorId.get(a.item.id)?.posicao ?? Number.MAX_SAFE_INTEGER;
           const pb = previsoesPorId.get(b.item.id)?.posicao ?? Number.MAX_SAFE_INTEGER;
           if (pa !== pb) return pa - pb;
-          return (
-            new Date(b.item.criado_em).getTime() -
-            new Date(a.item.criado_em).getTime()
-          );
+          return a.item.id - b.item.id;
+        }
+        case 'disparo-desc': {
+          const ta = a.disparoMs ?? -1;
+          const tb = b.disparoMs ?? -1;
+          if (ta !== tb) return tb - ta;
+          const pa = previsoesPorId.get(a.item.id)?.posicao ?? -1;
+          const pb = previsoesPorId.get(b.item.id)?.posicao ?? -1;
+          if (pa !== pb) return pb - pa;
+          return b.item.id - a.item.id;
         }
         case 'antigos':
           return (
@@ -474,6 +522,7 @@ export function FilaDisparosTab({
     filtroDescontoMin,
     filtroFaixaPreco,
     filtroTurno,
+    filtroHoraDisparo,
     filtroImagem,
     apenasMenorHistorico,
     apenasComRetentativa,
@@ -518,6 +567,7 @@ export function FilaDisparosTab({
     filtroPeriodo !== 'todos' ||
     filtroMarketplace !== 'todos' ||
     filtroOrigem !== 'todos' ||
+    filtroHoraDisparo !== 'todos' ||
     qtdFiltrosAvancadosAtivos > 0;
 
   function limparTodosFiltros() {
@@ -534,6 +584,7 @@ export function FilaDisparosTab({
     setFiltroDescontoMin(0);
     setFiltroFaixaPreco('todos');
     setFiltroTurno('todos');
+    setFiltroHoraDisparo('todos');
     setFiltroImagem('todos');
     setApenasMenorHistorico(false);
     setApenasComRetentativa(false);
@@ -754,6 +805,13 @@ export function FilaDisparosTab({
       onRemove: () => setFiltroTurno('todos'),
     });
   }
+  if (filtroHoraDisparo !== 'todos') {
+    chipsAtivos.push({
+      id: 'hora-disparo',
+      label: `Hora do disparo: ${String(Number(filtroHoraDisparo)).padStart(2, '0')}h`,
+      onRemove: () => setFiltroHoraDisparo('todos'),
+    });
+  }
   if (filtroImagem !== 'todos') {
     chipsAtivos.push({
       id: 'img',
@@ -847,12 +905,16 @@ export function FilaDisparosTab({
 
           <select
             value={ordenacao}
-            onChange={(e) => setOrdenacao(e.target.value as OrdenacaoFila)}
+            onChange={(e) => {
+              setOrdenacao(e.target.value as OrdenacaoFila);
+              setPaginaAtual(1);
+            }}
             aria-label="Ordenar fila"
             className="rounded-lg border border-zinc-300 bg-white px-3 py-2 text-xs font-medium text-zinc-800 focus:border-[#162C4E] focus:outline-none"
           >
             <option value="recentes">Ordenar: Último capturado</option>
-            <option value="previsao">Ordenar: Previsão de envio</option>
+            <option value="disparo-asc">Disparo: Primeiro ao último</option>
+            <option value="disparo-desc">Disparo: Último ao primeiro</option>
             <option value="antigos">Ordenar: Primeiro capturado</option>
             <option value="maior-desconto">Ordenar: Maior desconto (%)</option>
             <option value="menor-preco">Ordenar: Menor preço (R$)</option>
@@ -1161,6 +1223,92 @@ export function FilaDisparosTab({
             </div>
           </div>
         </div>
+
+        {/* Linha 3b: Hora do disparo (real ou previsto) */}
+        {contagens.horasDisparoDisponiveis.length > 0 && (
+          <div className="space-y-1.5 border-t border-zinc-100 pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+                Hora do disparo (Brasília)
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOrdenacao('disparo-asc');
+                    setPaginaAtual(1);
+                  }}
+                  className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
+                    ordenacao === 'disparo-asc'
+                      ? 'bg-[#162C4E] text-white'
+                      : 'border border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100'
+                  }`}
+                >
+                  Primeiro → Último
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOrdenacao('disparo-desc');
+                    setPaginaAtual(1);
+                  }}
+                  className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
+                    ordenacao === 'disparo-desc'
+                      ? 'bg-[#162C4E] text-white'
+                      : 'border border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100'
+                  }`}
+                >
+                  Último → Primeiro
+                </button>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setFiltroHoraDisparo('todos');
+                  setPaginaAtual(1);
+                }}
+                className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                  filtroHoraDisparo === 'todos'
+                    ? 'bg-zinc-900 text-white'
+                    : 'border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
+                }`}
+              >
+                Todas as horas
+              </button>
+              {contagens.horasDisparoDisponiveis.map((h) => {
+                const key = String(h);
+                const ativo = filtroHoraDisparo === key;
+                const qtd = contagens.porHoraDisparo[h] ?? 0;
+                return (
+                  <button
+                    key={h}
+                    type="button"
+                    onClick={() => {
+                      setFiltroHoraDisparo(ativo ? 'todos' : key);
+                      setPaginaAtual(1);
+                    }}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                      ativo
+                        ? 'bg-sky-700 text-white'
+                        : 'border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
+                    }`}
+                  >
+                    <span>{String(h).padStart(2, '0')}h</span>
+                    <span
+                      className={`text-[10px] ${
+                        ativo ? 'text-sky-100' : 'text-zinc-400'
+                      }`}
+                    >
+                      {qtd}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Painel expansível: Filtros Avançados */}
         {mostrarAvancados && (
