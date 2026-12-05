@@ -44,16 +44,18 @@ export async function GET(request: Request) {
     const dataFimParam = searchParams.get('dataFim');
     const limitParam = Number(searchParams.get('limit'));
     const limit =
-      Number.isInteger(limitParam) && limitParam >= 1 && limitParam <= 500
+      Number.isInteger(limitParam) && limitParam >= 1 && limitParam <= 1000
         ? limitParam
-        : 250;
+        : 1000;
 
     let query = supabaseAdmin
       .from('fila_disparos')
       .select(
         'id, oferta_id, mensagem_formatada, imagem_url, status, tentativas, erro_log, criado_em, enviado_em, historico_ofertas(titulo, marketplace, preco_anterior, ultimo_preco, menor_preco_historico, percentual_desconto, item_id, url_afiliado)',
+        { count: 'exact' },
       )
       .order('criado_em', { ascending: false })
+      .order('id', { ascending: false })
       .limit(limit);
 
     if (isStatusValido(statusParam)) {
@@ -68,13 +70,16 @@ export async function GET(request: Request) {
       query = query.lte('criado_em', `${dataFimParam}T23:59:59.999-03:00`);
     }
 
-    const { data, error } = await query;
+    const { data, count, error } = await query;
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    return NextResponse.json({ itens: data ?? [] });
+    return NextResponse.json({
+      itens: data ?? [],
+      total: count ?? (data?.length ?? 0),
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Erro interno';
     return NextResponse.json({ error: message }, { status: 500 });

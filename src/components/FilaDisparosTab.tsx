@@ -2,11 +2,16 @@
 
 import { useMemo, useState } from 'react';
 import { AdicionarLinkManualCard } from '@/components/AdicionarLinkManualCard';
+import { PaginacaoBar } from '@/components/PaginacaoBar';
 import {
   classificarGruposDoItem,
   normalizarTextoBusca,
 } from '@/lib/classificarGrupo';
 import type { GrupoBusca } from '@/lib/configuracoes';
+import {
+  calcularPrevisoesEnvio,
+  type ConfigPrevisaoEnvio,
+} from '@/lib/previsaoEnvio';
 import type { Marketplace, StatusDisparo } from '@/types/ofertas';
 
 export interface ItemFila {
@@ -44,6 +49,7 @@ type FiltroFaixaPreco = 'todos' | 'ate50' | '50a150' | '150a500' | 'acima500';
 type FiltroImagem = 'todos' | 'com' | 'sem';
 type OrdenacaoFila =
   | 'recentes'
+  | 'previsao'
   | 'antigos'
   | 'maior-desconto'
   | 'menor-preco'
@@ -52,6 +58,7 @@ type OrdenacaoFila =
 interface FilaDisparosTabProps {
   itensFila: ItemFila[];
   gruposBusca: GrupoBusca[];
+  configPrevisao?: ConfigPrevisaoEnvio;
   filtroStatus: 'todos' | StatusDisparo;
   carregando: boolean;
   removendoId: number | null;
@@ -171,6 +178,7 @@ function BadgeStatusFila({ status }: { status: StatusDisparo }) {
 export function FilaDisparosTab({
   itensFila,
   gruposBusca,
+  configPrevisao,
   filtroStatus,
   carregando,
   removendoId,
@@ -201,8 +209,11 @@ export function FilaDisparosTab({
   const [apenasComRetentativa, setApenasComRetentativa] = useState(false);
   const [ordenacao, setOrdenacao] = useState<OrdenacaoFila>('recentes');
   const [mostrarAvancados, setMostrarAvancados] = useState(false);
+  const [mostrarPrevisao, setMostrarPrevisao] = useState(true);
 
-  // Seleção em massa & UI de cartões
+  // Paginação e seleção em massa & UI de cartões
+  const [paginaAtual, setPaginaAtual] = useState(1);
+  const [itensPorPagina, setItensPorPagina] = useState(20);
   const [selecionados, setSelecionados] = useState<Set<number>>(new Set());
   const [excluindoLote, setExcluindoLote] = useState(false);
   const [copiadoId, setCopiadoId] = useState<number | null>(null);
@@ -217,6 +228,12 @@ export function FilaDisparosTab({
     () => adicionarDiasYMD(hojeYMD, -6),
     [hojeYMD],
   );
+
+  // Previsão de horário de envio para itens pendentes
+  const previsoesPorId = useMemo(() => {
+    if (!mostrarPrevisao || !configPrevisao) return new Map();
+    return calcularPrevisoesEnvio(itensFila, configPrevisao);
+  }, [mostrarPrevisao, configPrevisao, itensFila]);
 
   // Mapa de cores por grupo
   const corPorGrupoId = useMemo(() => {
@@ -403,6 +420,15 @@ export function FilaDisparosTab({
     const ordenados = [...filtrados];
     ordenados.sort((a, b) => {
       switch (ordenacao) {
+        case 'previsao': {
+          const pa = previsoesPorId.get(a.item.id)?.posicao ?? Number.MAX_SAFE_INTEGER;
+          const pb = previsoesPorId.get(b.item.id)?.posicao ?? Number.MAX_SAFE_INTEGER;
+          if (pa !== pb) return pa - pb;
+          return (
+            new Date(b.item.criado_em).getTime() -
+            new Date(a.item.criado_em).getTime()
+          );
+        }
         case 'antigos':
           return (
             new Date(a.item.criado_em).getTime() -
@@ -418,11 +444,12 @@ export function FilaDisparosTab({
         case 'maior-preco':
           return b.precoAtual - a.precoAtual;
         case 'recentes':
-        default:
-          return (
+        default: {
+          const diffTempo =
             new Date(b.item.criado_em).getTime() -
-            new Date(a.item.criado_em).getTime()
-          );
+            new Date(a.item.criado_em).getTime();
+          return diffTempo !== 0 ? diffTempo : b.item.id - a.item.id;
+        }
       }
     });
 
@@ -443,6 +470,7 @@ export function FilaDisparosTab({
     apenasMenorHistorico,
     apenasComRetentativa,
     ordenacao,
+    previsoesPorId,
     hojeYMD,
     ontemYMD,
     tresDiasAtrasYMD,
@@ -524,9 +552,20 @@ export function FilaDisparosTab({
     });
   }
 
+  const totalPaginas = Math.max(
+    1,
+    Math.ceil(itensFiltrados.length / itensPorPagina),
+  );
+  const paginaSegura = Math.min(paginaAtual, totalPaginas);
+
+  const itensPagina = useMemo(() => {
+    const inicio = (paginaSegura - 1) * itensPorPagina;
+    return itensFiltrados.slice(inicio, inicio + itensPorPagina);
+  }, [itensFiltrados, paginaSegura, itensPorPagina]);
+
   const idsVisiveis = useMemo(
-    () => itensFiltrados.map((e) => e.item.id),
-    [itensFiltrados],
+    () => itensPagina.map((e) => e.item.id),
+    [itensPagina],
   );
 
   const todosVisiveisSelecionados =
@@ -774,12 +813,38 @@ export function FilaDisparosTab({
             aria-label="Ordenar fila"
             className="rounded-lg border border-zinc-300 bg-white px-3 py-2 text-xs font-medium text-zinc-800 focus:border-[#162C4E] focus:outline-none"
           >
-            <option value="recentes">Ordenar: Mais recentes</option>
-            <option value="antigos">Ordenar: Próximos a disparar</option>
+            <option value="recentes">Ordenar: Último capturado</option>
+            <option value="previsao">Ordenar: Previsão de envio</option>
+            <option value="antigos">Ordenar: Primeiro capturado</option>
             <option value="maior-desconto">Ordenar: Maior desconto (%)</option>
             <option value="menor-preco">Ordenar: Menor preço (R$)</option>
             <option value="maior-preco">Ordenar: Maior preço (R$)</option>
           </select>
+
+          {configPrevisao && (
+            <button
+              type="button"
+              onClick={() => setMostrarPrevisao((v) => !v)}
+              title="Mostrar ou ocultar previsão de envio em cada oferta pendente"
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition ${
+                mostrarPrevisao
+                  ? 'border-sky-300 bg-sky-50 text-sky-800'
+                  : 'border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50'
+              }`}
+            >
+              <svg
+                className="h-3.5 w-3.5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <circle cx="12" cy="12" r="10" />
+                <path d="M12 6v6l4 2" />
+              </svg>
+              Previsão de envio
+            </button>
+          )}
 
           <button
             type="button"
@@ -1234,7 +1299,7 @@ export function FilaDisparosTab({
             {carregando ? 'Carregando...' : 'Recarregar Lista'}
           </button>
 
-          {itensFiltrados.length > 0 && (
+          {itensPagina.length > 0 && (
             <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50">
               <input
                 type="checkbox"
@@ -1242,7 +1307,7 @@ export function FilaDisparosTab({
                 onChange={toggleSelecionarTodosVisiveis}
                 className="rounded border-zinc-300"
               />
-              Selecionar visíveis ({itensFiltrados.length})
+              Selecionar página ({itensPagina.length})
             </label>
           )}
 
@@ -1316,7 +1381,23 @@ export function FilaDisparosTab({
         </div>
       ) : (
         <div className="space-y-3">
-          {itensFiltrados.map(
+          <PaginacaoBar
+            paginaAtual={paginaSegura}
+            totalPaginas={totalPaginas}
+            totalItens={itensFiltrados.length}
+            itensPorPagina={itensPorPagina}
+            carregando={carregando}
+            onChangePagina={(p) => {
+              setPaginaAtual(p);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onChangeItensPorPagina={(tam) => {
+              setItensPorPagina(tam);
+              setPaginaAtual(1);
+            }}
+          />
+
+          {itensPagina.map(
             ({
               item,
               grupos,
@@ -1334,6 +1415,10 @@ export function FilaDisparosTab({
               const mpBadgeCls =
                 MARKETPLACE_BADGE_STYLES[mp] ?? 'bg-zinc-100 text-zinc-700';
               const selecionado = selecionados.has(item.id);
+              const previsao =
+                mostrarPrevisao && item.status === 'pendente'
+                  ? previsoesPorId.get(item.id)
+                  : undefined;
 
               return (
                 <div
@@ -1399,6 +1484,39 @@ export function FilaDisparosTab({
                         {ehMenorHistorico && (
                           <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
                             Menor preço
+                          </span>
+                        )}
+
+                        {previsao && (
+                          <span
+                            title={
+                              previsao.detalhe
+                                ? `Faixa prevista: ${previsao.detalhe}`
+                                : undefined
+                            }
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset ${
+                              previsao.tipo === 'agendado'
+                                ? 'bg-sky-50 text-sky-800 ring-sky-600/20'
+                                : previsao.tipo === 'pausado'
+                                  ? 'bg-amber-50 text-amber-800 ring-amber-600/20'
+                                  : 'bg-zinc-100 text-zinc-600 ring-zinc-300'
+                            }`}
+                          >
+                            <svg
+                              className="h-3 w-3 shrink-0"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                            >
+                              <circle cx="12" cy="12" r="10" />
+                              <path d="M12 6v6l4 2" />
+                            </svg>
+                            <span>
+                              {previsao.tipo === 'agendado'
+                                ? `Previsto: ${previsao.label}${previsao.posicao ? ` (#${previsao.posicao})` : ''}`
+                                : previsao.label}
+                            </span>
                           </span>
                         )}
 
@@ -1482,6 +1600,24 @@ export function FilaDisparosTab({
                 </div>
               );
             },
+          )}
+
+          {totalPaginas > 1 && (
+            <PaginacaoBar
+              paginaAtual={paginaSegura}
+              totalPaginas={totalPaginas}
+              totalItens={itensFiltrados.length}
+              itensPorPagina={itensPorPagina}
+              carregando={carregando}
+              onChangePagina={(p) => {
+                setPaginaAtual(p);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onChangeItensPorPagina={(tam) => {
+                setItensPorPagina(tam);
+                setPaginaAtual(1);
+              }}
+            />
           )}
         </div>
       )}

@@ -3,6 +3,7 @@
 import Image from 'next/image';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { FilaDisparosTab, type ItemFila } from '@/components/FilaDisparosTab';
+import { PaginacaoBar } from '@/components/PaginacaoBar';
 import type {
   GrupoBusca,
   RegraHorario,
@@ -419,7 +420,13 @@ export function ConfigDashboard() {
   } | null>(null);
 
   // Histórico de Ofertas
-  const [historicoItens, setHistoricoItens] = useState<HistoricoOfertaRow[]>([]);
+  const [historicoItens, setHistoricoItens] = useState<
+    Array<HistoricoOfertaRow & { ultimo_envio_em?: string | null }>
+  >([]);
+  const [historicoPage, setHistoricoPage] = useState(1);
+  const [historicoPageSize, setHistoricoPageSize] = useState(20);
+  const [historicoTotal, setHistoricoTotal] = useState(0);
+  const [historicoTotalPages, setHistoricoTotalPages] = useState(1);
   const [carregandoHistorico, setCarregandoHistorico] = useState(false);
   const [filtroHistoricoQ, setFiltroHistoricoQ] = useState('');
   const [filtroHistoricoMp, setFiltroHistoricoMp] = useState<'todos' | Marketplace>('todos');
@@ -771,23 +778,35 @@ export function ConfigDashboard() {
   }
 
   const carregarHistorico = useCallback(
-    async (q = '', mp: 'todos' | Marketplace = 'todos') => {
+    async (
+      q = '',
+      mp: 'todos' | Marketplace = 'todos',
+      page = 1,
+      pageSize = 20,
+    ) => {
       setCarregandoHistorico(true);
       setFeedbackHistorico(null);
       try {
         const params = new URLSearchParams();
         if (q.trim()) params.set('q', q.trim());
         if (mp !== 'todos') params.set('marketplace', mp);
-        const queryStr = params.toString() ? `?${params.toString()}` : '';
-        const res = await fetch(`/api/historico${queryStr}`, {
+        params.set('page', String(page));
+        params.set('pageSize', String(pageSize));
+        const res = await fetch(`/api/historico?${params.toString()}`, {
           credentials: 'same-origin',
         });
         const json = (await res.json()) as {
-          itens?: HistoricoOfertaRow[];
+          itens?: Array<HistoricoOfertaRow & { ultimo_envio_em?: string | null }>;
+          total?: number;
+          page?: number;
+          totalPages?: number;
           error?: string;
         };
         if (res.ok && json.itens) {
           setHistoricoItens(json.itens);
+          setHistoricoTotal(json.total ?? json.itens.length);
+          setHistoricoPage(json.page ?? page);
+          setHistoricoTotalPages(json.totalPages ?? 1);
         } else if (json.error) {
           setFeedbackHistorico(json.error);
         }
@@ -803,7 +822,7 @@ export function ConfigDashboard() {
     if (novaAba === 'fila') {
       void carregarFila(filtroFila);
     } else if (novaAba === 'historico') {
-      void carregarHistorico(filtroHistoricoQ, filtroHistoricoMp);
+      void carregarHistorico(filtroHistoricoQ, filtroHistoricoMp, 1, historicoPageSize);
     } else if (novaAba === 'usuarios') {
       void carregarUsuarios();
     } else if (novaAba === 'conexoes') {
@@ -2171,6 +2190,22 @@ export function ConfigDashboard() {
           <FilaDisparosTab
             itensFila={itensFila}
             gruposBusca={gruposEditaveis}
+            configPrevisao={{
+              enviosAtivos,
+              gruposBusca: gruposEditaveis,
+              regrasHorario: regrasHorarioEditaveis,
+              mensagensPorExecucao,
+              intervaloDisparoMinutos,
+              silencioAtivo,
+              silencioInicio,
+              silencioFim,
+              antiSpamAtivo,
+              limiteHoraEnvios,
+              limiteDiarioEnvios,
+              enviadosNaHora: statusData?.metricas.enviadosNaHora ?? 0,
+              enviadosHoje: statusData?.metricas.enviadosHoje ?? 0,
+              ultimoEnvioEm: statusData?.metricas.ultimoEnvioEm ?? null,
+            }}
             filtroStatus={filtroFila}
             carregando={carregandoFila}
             removendoId={removendoId}
@@ -2212,7 +2247,14 @@ export function ConfigDashboard() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => void carregarHistorico(filtroHistoricoQ, filtroHistoricoMp)}
+                  onClick={() =>
+                    void carregarHistorico(
+                      filtroHistoricoQ,
+                      filtroHistoricoMp,
+                      historicoPage,
+                      historicoPageSize,
+                    )
+                  }
                   disabled={carregandoHistorico}
                   className="w-full shrink-0 rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 sm:w-auto"
                 >
@@ -2228,7 +2270,12 @@ export function ConfigDashboard() {
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault();
-                      void carregarHistorico(filtroHistoricoQ, filtroHistoricoMp);
+                      void carregarHistorico(
+                        filtroHistoricoQ,
+                        filtroHistoricoMp,
+                        1,
+                        historicoPageSize,
+                      );
                     }
                   }}
                   placeholder="Buscar oferta por título..."
@@ -2239,7 +2286,7 @@ export function ConfigDashboard() {
                   onChange={(e) => {
                     const mp = e.target.value as 'todos' | Marketplace;
                     setFiltroHistoricoMp(mp);
-                    void carregarHistorico(filtroHistoricoQ, mp);
+                    void carregarHistorico(filtroHistoricoQ, mp, 1, historicoPageSize);
                   }}
                   className="rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
                 >
@@ -2250,7 +2297,14 @@ export function ConfigDashboard() {
                 </select>
                 <button
                   type="button"
-                  onClick={() => void carregarHistorico(filtroHistoricoQ, filtroHistoricoMp)}
+                  onClick={() =>
+                    void carregarHistorico(
+                      filtroHistoricoQ,
+                      filtroHistoricoMp,
+                      1,
+                      historicoPageSize,
+                    )
+                  }
                   className="rounded-lg bg-[#162C4E] px-4 py-2 text-sm font-medium text-white hover:bg-[#1e3a66]"
                 >
                   Filtrar
@@ -2270,6 +2324,27 @@ export function ConfigDashboard() {
               </div>
             ) : (
               <div className="space-y-3">
+                <PaginacaoBar
+                  paginaAtual={historicoPage}
+                  totalPaginas={historicoTotalPages}
+                  totalItens={historicoTotal}
+                  itensPorPagina={historicoPageSize}
+                  carregando={carregandoHistorico}
+                  onChangePagina={(p) => {
+                    void carregarHistorico(
+                      filtroHistoricoQ,
+                      filtroHistoricoMp,
+                      p,
+                      historicoPageSize,
+                    );
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  onChangeItensPorPagina={(tam) => {
+                    setHistoricoPageSize(tam);
+                    void carregarHistorico(filtroHistoricoQ, filtroHistoricoMp, 1, tam);
+                  }}
+                />
+
                 {historicoItens.map((item) => (
                   <div
                     key={item.id}
@@ -2283,10 +2358,17 @@ export function ConfigDashboard() {
                         <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">
                           {item.percentual_desconto}% OFF
                         </span>
-                        <span className="text-xs text-zinc-400">
-                          Atualizado em{' '}
-                          {new Date(item.atualizado_em).toLocaleString('pt-BR')}
-                        </span>
+                        {item.ultimo_envio_em ? (
+                          <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 ring-1 ring-inset ring-indigo-600/20">
+                            Enviado em{' '}
+                            {new Date(item.ultimo_envio_em).toLocaleString('pt-BR')}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-zinc-400">
+                            Capturado em{' '}
+                            {new Date(item.atualizado_em).toLocaleString('pt-BR')}
+                          </span>
+                        )}
                       </div>
 
                       <p className="text-sm font-semibold text-zinc-900">
@@ -2327,6 +2409,29 @@ export function ConfigDashboard() {
                     </button>
                   </div>
                 ))}
+
+                {historicoTotalPages > 1 && (
+                  <PaginacaoBar
+                    paginaAtual={historicoPage}
+                    totalPaginas={historicoTotalPages}
+                    totalItens={historicoTotal}
+                    itensPorPagina={historicoPageSize}
+                    carregando={carregandoHistorico}
+                    onChangePagina={(p) => {
+                      void carregarHistorico(
+                        filtroHistoricoQ,
+                        filtroHistoricoMp,
+                        p,
+                        historicoPageSize,
+                      );
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    onChangeItensPorPagina={(tam) => {
+                      setHistoricoPageSize(tam);
+                      void carregarHistorico(filtroHistoricoQ, filtroHistoricoMp, 1, tam);
+                    }}
+                  />
+                )}
               </div>
             )}
           </div>
