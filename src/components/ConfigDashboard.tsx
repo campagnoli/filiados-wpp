@@ -67,6 +67,7 @@ interface StatusResponse {
     filaErro: number;
     enviadosNaHora?: number;
     enviadosHoje?: number;
+    primeiroEnvioNaHoraEm?: string | null;
     ultimoEnvioEm: string | null;
     ultimaCapturaEm: string | null;
     bancoConectado: boolean;
@@ -462,6 +463,14 @@ export function ConfigDashboard() {
   } | null>(null);
 
   const [copiado, setCopiado] = useState<string | null>(null);
+  const [agoraTickMs, setAgoraTickMs] = useState<number>(0);
+
+  useEffect(() => {
+    const atualizar = () => setAgoraTickMs(Date.now());
+    atualizar();
+    const timer = window.setInterval(atualizar, 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const origin = useSyncExternalStore(
     () => () => {},
@@ -1896,36 +1905,95 @@ export function ConfigDashboard() {
                   </div>
                 )}
 
-                {limiteHoraEnvios > 0 && (
-                  <div className="rounded-xl border border-zinc-200 bg-white p-4 shadow-2xs">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold text-zinc-800">
-                        Ritmo na última hora (anti-spam)
-                      </span>
-                      <span className="font-mono font-semibold text-indigo-700">
-                        {statusData.metricas.enviadosNaHora ?? 0} / {limiteHoraEnvios}
-                      </span>
+                {limiteHoraEnvios > 0 && (() => {
+                  const primeiroIso = statusData.metricas.primeiroEnvioNaHoraEm;
+                  const inicioHoraMs = primeiroIso ? new Date(primeiroIso).getTime() : NaN;
+                  const fimHoraMs = Number.isFinite(inicioHoraMs)
+                    ? inicioHoraMs + 3_600_000
+                    : NaN;
+                  const restanteMs =
+                    Number.isFinite(fimHoraMs) && agoraTickMs > 0
+                      ? Math.max(0, fimHoraMs - agoraTickMs)
+                      : 0;
+                  const minutosRestantes = Math.ceil(restanteMs / 60_000);
+                  const formatarHoraBR = (ms: number) =>
+                    new Intl.DateTimeFormat('pt-BR', {
+                      timeZone: 'America/Sao_Paulo',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    }).format(new Date(ms));
+
+                  return (
+                    <div className="rounded-xl border border-zinc-200 bg-white p-4 shadow-2xs">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold text-zinc-800">
+                          Ritmo na última hora (anti-spam)
+                        </span>
+                        <span className="font-mono font-semibold text-indigo-700">
+                          {statusData.metricas.enviadosNaHora ?? 0} / {limiteHoraEnvios}
+                        </span>
+                      </div>
+                      <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-zinc-100">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-indigo-600 to-sky-500 transition-all duration-500"
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              Math.round(
+                                ((statusData.metricas.enviadosNaHora ?? 0) /
+                                  limiteHoraEnvios) *
+                                  100,
+                              ),
+                            )}%`,
+                          }}
+                        />
+                      </div>
+
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        {Number.isFinite(inicioHoraMs) && restanteMs > 0 ? (
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-2.5 py-0.5 font-medium text-indigo-800 ring-1 ring-inset ring-indigo-600/20">
+                            <svg
+                              className="h-3.5 w-3.5 shrink-0 text-indigo-600"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                            >
+                              <circle cx="12" cy="12" r="10" />
+                              <path d="M12 6v6l4 2" />
+                            </svg>
+                            <span>
+                              Iniciou às <strong>{formatarHoraBR(inicioHoraMs)}</strong> ·{' '}
+                              <strong>
+                                {minutosRestantes <= 1
+                                  ? 'falta menos de 1 min'
+                                  : `faltam ${minutosRestantes} min`}
+                              </strong>{' '}
+                              (renova às {formatarHoraBR(fimHoraMs)})
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-zinc-100 px-2.5 py-0.5 font-medium text-zinc-600">
+                            <svg
+                              className="h-3.5 w-3.5 shrink-0 text-zinc-500"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                            >
+                              <circle cx="12" cy="12" r="10" />
+                              <path d="M12 6v6l4 2" />
+                            </svg>
+                            Janela livre · inicia no próximo envio
+                          </span>
+                        )}
+                        <span className="text-zinc-500">
+                          {mensagensPorExecucao} msg(s) / {intervaloDisparoMinutos} min
+                        </span>
+                      </div>
                     </div>
-                    <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-zinc-100">
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-indigo-600 to-sky-500 transition-all duration-500"
-                        style={{
-                          width: `${Math.min(
-                            100,
-                            Math.round(
-                              ((statusData.metricas.enviadosNaHora ?? 0) /
-                                limiteHoraEnvios) *
-                                100,
-                            ),
-                          )}%`,
-                        }}
-                      />
-                    </div>
-                    <p className="mt-1.5 text-[11px] text-zinc-500">
-                      Janela deslizante de 60 min · {mensagensPorExecucao} msg(s) a cada {intervaloDisparoMinutos} min.
-                    </p>
-                  </div>
-                )}
+                  );
+                })()}
               </div>
             )}
 

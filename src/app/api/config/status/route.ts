@@ -66,6 +66,7 @@ export async function GET(request: Request) {
     filaErro: 0,
     enviadosNaHora: 0,
     enviadosHoje: 0,
+    primeiroEnvioNaHoraEm: null as string | null,
     ultimoEnvioEm: null as string | null,
     ultimaCapturaEm: null as string | null,
     bancoConectado: false,
@@ -84,6 +85,7 @@ export async function GET(request: Request) {
       ultimaCapturaRes,
       enviadosHoraRes,
       enviadosDiaRes,
+      primeiroHoraRes,
     ] = await Promise.all([
       supabaseAdmin
         .from('historico_ofertas')
@@ -125,6 +127,14 @@ export async function GET(request: Request) {
         .select('id', { count: 'exact', head: true })
         .eq('status', 'enviado')
         .gte('enviado_em', inicioDiaIso),
+      supabaseAdmin
+        .from('fila_disparos')
+        .select('enviado_em')
+        .eq('status', 'enviado')
+        .gte('enviado_em', umaHoraAtrasIso)
+        .order('enviado_em', { ascending: true })
+        .limit(1)
+        .maybeSingle(),
     ]);
 
     if (!historicoRes.error) {
@@ -135,6 +145,8 @@ export async function GET(request: Request) {
         filaErro: erroRes.count ?? 0,
         enviadosNaHora: enviadosHoraRes.count ?? 0,
         enviadosHoje: enviadosDiaRes.count ?? 0,
+        primeiroEnvioNaHoraEm:
+          (primeiroHoraRes.data?.enviado_em as string | null) ?? null,
         ultimoEnvioEm: (ultimoEnvioRes.data?.enviado_em as string | null) ?? null,
         ultimaCapturaEm:
           (ultimaCapturaRes.data?.atualizado_em as string | null) ?? null,
