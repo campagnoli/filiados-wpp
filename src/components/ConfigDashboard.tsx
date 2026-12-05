@@ -1022,6 +1022,46 @@ export function ConfigDashboard() {
     }
   }
 
+  async function moverItensFilaGrupo(
+    ids: number[],
+    grupoId: string | null,
+  ): Promise<boolean> {
+    if (ids.length === 0) return false;
+    setMensagemFila(null);
+
+    try {
+      const res = await fetch('/api/fila', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ ids, grupoId }),
+      });
+
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setMensagemFila(json.error ?? 'Erro ao mover item de grupo.');
+        return false;
+      }
+
+      const alterados = new Set(ids);
+      setItensFila((prev) =>
+        prev.map((item) =>
+          alterados.has(item.id) ? { ...item, grupo_id: grupoId } : item,
+        ),
+      );
+      const nomeGrupo = grupoId
+        ? (gruposEditaveis.find((g) => g.id === grupoId)?.nome ?? grupoId)
+        : 'classificação automática';
+      setMensagemFila(
+        `${ids.length} ${ids.length === 1 ? 'oferta movida' : 'ofertas movidas'} para "${nomeGrupo}".`,
+      );
+      return true;
+    } catch {
+      setMensagemFila('Falha de rede ao mover oferta de grupo.');
+      return false;
+    }
+  }
+
   async function limparFilaPorStatus(status: StatusDisparo) {
     setCarregandoFila(true);
     setMensagemFila(null);
@@ -2223,6 +2263,7 @@ export function ConfigDashboard() {
             }}
             onExcluirItem={excluirItemFila}
             onExcluirVarios={excluirItensFilaEmLote}
+            onMoverGrupo={moverItensFilaGrupo}
             onLimparPorStatus={limparFilaPorStatus}
             onAdicionadoManual={() => {
               setFiltroFila('pendente');

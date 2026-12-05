@@ -8,6 +8,7 @@ import {
 
 export interface ItemParaPrevisao {
   id: number;
+  grupo_id?: string | null;
   status: string;
   criado_em: string;
   mensagem_formatada: string;

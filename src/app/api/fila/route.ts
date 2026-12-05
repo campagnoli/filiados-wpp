@@ -48,29 +48,41 @@ export async function GET(request: Request) {
         ? limitParam
         : 1000;
 
-    let query = supabaseAdmin
-      .from('fila_disparos')
-      .select(
-        'id, oferta_id, mensagem_formatada, imagem_url, status, tentativas, erro_log, criado_em, enviado_em, historico_ofertas(titulo, marketplace, preco_anterior, ultimo_preco, menor_preco_historico, percentual_desconto, item_id, url_afiliado)',
-        { count: 'exact' },
-      )
-      .order('criado_em', { ascending: false })
-      .order('id', { ascending: false })
-      .limit(limit);
+    const montarQuery = (incluirGrupoId: boolean) => {
+      const campos = incluirGrupoId
+        ? 'id, oferta_id, grupo_id, mensagem_formatada, imagem_url, status, tentativas, erro_log, criado_em, enviado_em, historico_ofertas(titulo, marketplace, preco_anterior, ultimo_preco, menor_preco_historico, percentual_desconto, item_id, url_afiliado)'
+        : 'id, oferta_id, mensagem_formatada, imagem_url, status, tentativas, erro_log, criado_em, enviado_em, historico_ofertas(titulo, marketplace, preco_anterior, ultimo_preco, menor_preco_historico, percentual_desconto, item_id, url_afiliado)';
 
-    if (isStatusValido(statusParam)) {
-      query = query.eq('status', statusParam);
+      let query = supabaseAdmin
+        .from('fila_disparos')
+        .select(campos, { count: 'exact' })
+        .order('criado_em', { ascending: false })
+        .order('id', { ascending: false })
+        .limit(limit);
+
+      if (isStatusValido(statusParam)) {
+        query = query.eq('status', statusParam);
+      }
+
+      if (isDataIsoValida(dataInicioParam)) {
+        query = query.gte('criado_em', `${dataInicioParam}T00:00:00-03:00`);
+      }
+
+      if (isDataIsoValida(dataFimParam)) {
+        query = query.lte('criado_em', `${dataFimParam}T23:59:59.999-03:00`);
+      }
+
+      return query;
+    };
+
+    let { data, count, error } = await montarQuery(true);
+
+    if (error && (error.message.includes('grupo_id') || error.code === '42703')) {
+      const fallback = await montarQuery(false);
+      data = fallback.data;
+      count = fallback.count;
+      error = fallback.error;
     }
-
-    if (isDataIsoValida(dataInicioParam)) {
-      query = query.gte('criado_em', `${dataInicioParam}T00:00:00-03:00`);
-    }
-
-    if (isDataIsoValida(dataFimParam)) {
-      query = query.lte('criado_em', `${dataFimParam}T23:59:59.999-03:00`);
-    }
-
-    const { data, count, error } = await query;
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
@@ -330,6 +342,70 @@ export async function POST(request: Request) {
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Erro interno';
     return NextResponse.json({ error: message }, { status: 400 });
+  }
+}
+
+export async function PATCH(request: Request) {
+  if (!(await isAdminOrCronAuthorized(request))) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
+  try {
+    const body = (await request.json()) as {
+      id?: number;
+      ids?: number[];
+      grupoId?: string | null;
+    };
+
+    const listaBruta = Array.isArray(body.ids)
+      ? body.ids
+      : body.id !== undefined
+        ? [body.id]
+        : [];
+    const ids = Array.from(
+      new Set(
+        listaBruta
+          .map((n) => Number(n))
+          .filter((n) => Number.isInteger(n) && n > 0),
+      ),
+    ).slice(0, 200);
+
+    if (ids.length === 0) {
+      return NextResponse.json(
+        { error: 'Informe ao menos um ID válido para mover de grupo.' },
+        { status: 400 },
+      );
+    }
+
+    const grupoId =
+      typeof body.grupoId === 'string' && body.grupoId.trim()
+        ? body.grupoId.trim()
+        : null;
+
+    const { error } = await supabaseAdmin
+      .from('fila_disparos')
+      .update({ grupo_id: grupoId })
+      .in('id', ids);
+
+    if (error) {
+      const colunaAusente =
+        error.message.includes('grupo_id') ||
+        error.code === '42703' ||
+        error.code === 'PGRST204';
+      return NextResponse.json(
+        {
+          error: colunaAusente
+            ? 'Execute a migration 014_fila_grupo_manual.sql no SQL Editor do Supabase para salvar grupos manualmente.'
+            : error.message,
+        },
+        { status: colunaAusente ? 400 : 500 },
+      );
+    }
+
+    return NextResponse.json({ status: 'ok', atualizadosIds: ids, grupoId });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Erro interno';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
 

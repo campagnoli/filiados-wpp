@@ -6,6 +6,7 @@ import { PaginacaoBar } from '@/components/PaginacaoBar';
 import {
   classificarGruposDoItem,
   normalizarTextoBusca,
+  sugerirGruposParaItem,
 } from '@/lib/classificarGrupo';
 import type { GrupoBusca } from '@/lib/configuracoes';
 import {
@@ -17,6 +18,7 @@ import type { Marketplace, StatusDisparo } from '@/types/ofertas';
 export interface ItemFila {
   id: number;
   oferta_id: number;
+  grupo_id?: string | null;
   mensagem_formatada: string;
   imagem_url: string | null;
   status: StatusDisparo;
@@ -71,6 +73,7 @@ interface FilaDisparosTabProps {
   }) => void;
   onExcluirItem: (id: number) => Promise<void>;
   onExcluirVarios: (ids: number[]) => Promise<void>;
+  onMoverGrupo: (ids: number[], grupoId: string | null) => Promise<boolean>;
   onLimparPorStatus: (status: StatusDisparo) => Promise<void>;
   onAdicionadoManual: () => void;
 }
@@ -187,6 +190,7 @@ export function FilaDisparosTab({
   onRecarregar,
   onExcluirItem,
   onExcluirVarios,
+  onMoverGrupo,
   onLimparPorStatus,
   onAdicionadoManual,
 }: FilaDisparosTabProps) {
@@ -216,6 +220,10 @@ export function FilaDisparosTab({
   const [itensPorPagina, setItensPorPagina] = useState(20);
   const [selecionados, setSelecionados] = useState<Set<number>>(new Set());
   const [excluindoLote, setExcluindoLote] = useState(false);
+  const [movendoIds, setMovendoIds] = useState<Set<number>>(new Set());
+  const [itemMovendoAbertoId, setItemMovendoAbertoId] = useState<number | null>(
+    null,
+  );
   const [copiadoId, setCopiadoId] = useState<number | null>(null);
 
   const hojeYMD = useMemo(() => obterDataBrasiliaYMD(new Date()), []);
@@ -609,6 +617,36 @@ export function FilaDisparosTab({
       });
     } finally {
       setExcluindoLote(false);
+    }
+  }
+
+  async function handleMoverItens(ids: number[], grupoId: string | null) {
+    if (ids.length === 0) return;
+    setMovendoIds((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) next.add(id);
+      return next;
+    });
+    try {
+      const ok = await onMoverGrupo(ids, grupoId);
+      if (ok) {
+        if (ids.length === 1 && itemMovendoAbertoId === ids[0]) {
+          setItemMovendoAbertoId(null);
+        }
+        if (ids.length > 1) {
+          setSelecionados((prev) => {
+            const next = new Set(prev);
+            for (const id of ids) next.delete(id);
+            return next;
+          });
+        }
+      }
+    } finally {
+      setMovendoIds((prev) => {
+        const next = new Set(prev);
+        for (const id of ids) next.delete(id);
+        return next;
+      });
     }
   }
 
@@ -1312,16 +1350,44 @@ export function FilaDisparosTab({
           )}
 
           {selecionadosVisiveis.length > 0 && (
-            <button
-              type="button"
-              onClick={() => void handleExcluirSelecionados()}
-              disabled={excluindoLote}
-              className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-red-700 disabled:opacity-50"
-            >
-              {excluindoLote
-                ? 'Excluindo...'
-                : `Excluir selecionados (${selecionadosVisiveis.length})`}
-            </button>
+            <>
+              <select
+                value=""
+                disabled={movendoIds.size > 0}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (!val) return;
+                  void handleMoverItens(
+                    selecionadosVisiveis,
+                    val === '__auto__' ? null : val,
+                  );
+                }}
+                aria-label="Mover selecionados para grupo"
+                className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-medium text-indigo-800 focus:border-[#162C4E] focus:outline-none disabled:opacity-50"
+              >
+                <option value="">
+                  Mover selecionados ({selecionadosVisiveis.length}) para...
+                </option>
+                {gruposBusca.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.nome}
+                    {!g.ativo ? ' (inativo)' : ''}
+                  </option>
+                ))}
+                <option value="__auto__">Voltar para classificação automática</option>
+              </select>
+
+              <button
+                type="button"
+                onClick={() => void handleExcluirSelecionados()}
+                disabled={excluindoLote}
+                className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-red-700 disabled:opacity-50"
+              >
+                {excluindoLote
+                  ? 'Excluindo...'
+                  : `Excluir selecionados (${selecionadosVisiveis.length})`}
+              </button>
+            </>
           )}
         </div>
 
@@ -1563,10 +1629,111 @@ export function FilaDisparosTab({
                           Erro: {item.erro_log}
                         </p>
                       )}
+
+                      {itemMovendoAbertoId === item.id && (() => {
+                        const sugestoes = sugerirGruposParaItem(item, gruposBusca, 3);
+                        const movendoEste = movendoIds.has(item.id);
+
+                        return (
+                          <div className="mt-2 rounded-lg border border-indigo-200 bg-indigo-50/50 p-3 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-indigo-950">
+                                Mover oferta para outro grupo
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setItemMovendoAbertoId(null)}
+                                className="text-xs text-zinc-500 hover:text-zinc-800"
+                              >
+                                Fechar
+                              </button>
+                            </div>
+
+                            {sugestoes.length > 0 && (
+                              <div className="space-y-1.5">
+                                <span className="block text-[11px] font-medium text-indigo-800">
+                                  ✨ Sugestões para este produto:
+                                </span>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {sugestoes.map((sug) => (
+                                    <button
+                                      key={sug.grupo.id}
+                                      type="button"
+                                      disabled={movendoEste}
+                                      onClick={() =>
+                                        void handleMoverItens([item.id], sug.grupo.id)
+                                      }
+                                      title={sug.motivo}
+                                      className="inline-flex items-center gap-1.5 rounded-full border border-indigo-300 bg-white px-2.5 py-1 text-xs font-medium text-indigo-900 shadow-2xs transition hover:bg-[#162C4E] hover:text-white disabled:opacity-50"
+                                    >
+                                      <span>{sug.grupo.nome}</span>
+                                      <span className="text-[10px] opacity-70">
+                                        ({sug.motivo})
+                                      </span>
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              <select
+                                defaultValue={item.grupo_id ?? ''}
+                                disabled={movendoEste}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  if (!val) return;
+                                  void handleMoverItens(
+                                    [item.id],
+                                    val === '__auto__' ? null : val,
+                                  );
+                                }}
+                                className="flex-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-800 focus:border-[#162C4E] focus:outline-none"
+                              >
+                                <option value="">
+                                  Escolher qualquer grupo...
+                                </option>
+                                {gruposBusca.map((g) => (
+                                  <option key={g.id} value={g.id}>
+                                    {g.nome}
+                                    {!g.ativo ? ' (inativo)' : ''}
+                                  </option>
+                                ))}
+                                {item.grupo_id && (
+                                  <option value="__auto__">
+                                    Voltar para classificação automática
+                                  </option>
+                                )}
+                              </select>
+                              {movendoEste && (
+                                <span className="text-xs font-medium text-indigo-700">
+                                  Movendo...
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
 
-                  <div className="flex shrink-0 flex-row gap-1.5 sm:flex-col">
+                  <div className="flex shrink-0 flex-row flex-wrap gap-1.5 sm:flex-col">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setItemMovendoAbertoId((atual) =>
+                          atual === item.id ? null : item.id,
+                        )
+                      }
+                      className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                        itemMovendoAbertoId === item.id
+                          ? 'border-[#162C4E] bg-[#162C4E] text-white'
+                          : 'border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
+                      }`}
+                    >
+                      Mover grupo
+                    </button>
+
                     <button
                       type="button"
                       onClick={() =>

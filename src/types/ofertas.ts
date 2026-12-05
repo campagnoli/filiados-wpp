@@ -32,6 +32,7 @@ export interface HistoricoOfertaRow {
 export interface FilaDisparoRow {
   id: number;
   oferta_id: number;
+  grupo_id?: string | null;
   mensagem_formatada: string;
   imagem_url: string | null;
   status: StatusDisparo;
