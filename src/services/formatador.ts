@@ -53,18 +53,23 @@ export function formatarMensagemOferta(
       ? opcoes.precoAnteriorHistorico
       : oferta.preco_anterior;
 
-  if (precoDe && precoDe > oferta.preco_atual) {
+  // Calcula o percentual REAL exibido com base exatamente no "De" e "Por" mostrados na mensagem,
+  // evitando divergências absurdas (ex.: De R$ 37,99 Por R$ 36,99 dizendo 75% OFF).
+  const percentualReal =
+    precoDe && precoDe > oferta.preco_atual
+      ? Math.round(((precoDe - oferta.preco_atual) / precoDe) * 100)
+      : 0;
+
+  if (precoDe && precoDe > oferta.preco_atual && percentualReal >= 5) {
     linhas.push(`❌ De: ~${formatarMoedaBRL(precoDe)}~`);
   }
 
   const sufixoDesconto =
-    oferta.percentual_desconto > 0
-      ? ` (*${oferta.percentual_desconto}% OFF*)`
-      : '';
+    percentualReal >= 5 ? ` (*${percentualReal}% OFF*)` : '';
 
   linhas.push(`✅ Por: *${formatarMoedaBRL(oferta.preco_atual)}*${sufixoDesconto}`);
 
-  if (precoDe && precoDe - oferta.preco_atual >= 5) {
+  if (precoDe && precoDe - oferta.preco_atual >= 5 && percentualReal >= 5) {
     const economia = precoDe - oferta.preco_atual;
     linhas.push(`💸 Economia de *${formatarMoedaBRL(economia)}*`);
   }

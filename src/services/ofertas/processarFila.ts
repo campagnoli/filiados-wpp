@@ -54,6 +54,49 @@ function sortearAtrasoMs(minSegundos: number, maxSegundos: number): number {
   return Math.floor(Math.random() * (maxMs - minMs + 1)) + minMs;
 }
 
+function parseBRL(str: string): number | null {
+  const limpo = str.replace(/[^\d.,]/g, '').trim();
+  if (!limpo) return null;
+  const num = Number(limpo.replace(/\./g, '').replace(',', '.'));
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+/**
+ * Garante que o "% OFF" exibido na mensagem bata matematicamente com os valores
+ * "De:" e "Por:" presentes no texto (corrige também itens antigos já enfileirados).
+ */
+function corrigirDescontoNaMensagem(mensagem: string): string {
+  const deMatch = mensagem.match(/❌\s*De:\s*~R\$\s*([\d.,]+)~/i);
+  const porMatch = mensagem.match(
+    /✅\s*Por:\s*\*R\$\s*([\d.,]+)\*(?:\s*\(\*\d+%\s*OFF\*\))?/i,
+  );
+
+  if (!deMatch || !porMatch) return mensagem;
+
+  const precoDe = parseBRL(deMatch[1]);
+  const precoPor = parseBRL(porMatch[1]);
+
+  if (!precoDe || !precoPor || precoDe <= precoPor) {
+    return mensagem
+      .replace(/❌\s*De:\s*~R\$\s*[\d.,]+~\n?/i, '')
+      .replace(/\s*\(\*\d+%\s*OFF\*\)/i, '');
+  }
+
+  const pctReal = Math.round(((precoDe - precoPor) / precoDe) * 100);
+
+  if (pctReal < 5) {
+    return mensagem
+      .replace(/❌\s*De:\s*~R\$\s*[\d.,]+~\n?/i, '')
+      .replace(/\s*\(\*\d+%\s*OFF\*\)/i, '');
+  }
+
+  if (/\(\*\d+%\s*OFF\*\)/i.test(mensagem)) {
+    return mensagem.replace(/\(\*\d+%\s*OFF\*\)/i, `(*${pctReal}% OFF*)`);
+  }
+
+  return mensagem;
+}
+
 /**
  * Consome um lote da fila_disparos com status 'pendente', respeitando:
  * - Programação de grupos por horário do dia
@@ -187,22 +230,36 @@ export async function processarFilaDisparos(
           void registrarErroGemini(null);
         }
 
-        // Remove o selo genérico "🏷️ *OFERTA ENCONTRADA!* | *Loja*" e usa a chamada do Gemini direto com o nome da loja
+        // Mantém a chamada criativa do Gemini no topo + o título real do produto logo abaixo
         const linhas = textoBase.split('\n');
         const primeiraLinha = linhas[0] ?? '';
         const lojaMatch = primeiraLinha.match(/\|\s*(\*[^*]+\*)/);
         const lojaFormatada = lojaMatch ? ` | ${lojaMatch[1]}` : '';
+        const tituloProduto = item.historico_ofertas.titulo.trim();
 
-        if (primeiraLinha.includes('OFERTA ENCONTRADA')) {
-          const restante = textoBase.split('\n\n').slice(2).join('\n\n');
-          textoBase = `✨ *${chamada.texto}*${lojaFormatada}${restante ? `\n\n${restante}` : ''}`;
+        if (
+          primeiraLinha.includes('OFERTA ENCONTRADA') ||
+          primeiraLinha.includes('MENOR PREÇO HISTÓRICO') ||
+          primeiraLinha.includes('PREÇO CAIU')
+        ) {
+          const blocos = textoBase.split('\n\n');
+          const restante = blocos.slice(2).join('\n\n');
+          textoBase = [
+            `✨ *${chamada.texto}*${lojaFormatada}`,
+            `🛍️ *${tituloProduto}*`,
+            restante,
+          ]
+            .filter(Boolean)
+            .join('\n\n');
         } else {
-          const tituloOriginalFormatado = `*${item.historico_ofertas.titulo}*`;
+          const tituloOriginalFormatado = `*${tituloProduto}*`;
           if (textoBase.includes(tituloOriginalFormatado)) {
             textoBase = textoBase.replace(
               tituloOriginalFormatado,
-              `*${chamada.texto}*`,
+              `✨ *${chamada.texto}*\n\n🛍️ *${tituloProduto}*`,
             );
+          } else {
+            textoBase = `✨ *${chamada.texto}*${lojaFormatada}\n\n🛍️ *${tituloProduto}*\n\n${textoBase}`;
           }
         }
       } else if (chamada.erro && !registrouErroGemini) {
@@ -210,6 +267,8 @@ export async function processarFilaDisparos(
         void registrarErroGemini(chamada.erro);
       }
     }
+
+    textoBase = corrigirDescontoNaMensagem(textoBase);
 
     const mensagemFinal = config.rodapeMensagem
       ? `${textoBase}\n\n${config.rodapeMensagem}`

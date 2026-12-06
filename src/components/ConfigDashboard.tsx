@@ -3160,13 +3160,23 @@ export function ConfigDashboard() {
                 )}
                 <div className="whitespace-pre-line leading-relaxed">
                   {geminiCopyAtiva ? (
-                    <p className="font-semibold text-zinc-900">
-                      ✨ Batata crocante em minutos e zero bagunça de óleo na cozinha! | Shopee
-                    </p>
+                    <>
+                      <p className="font-semibold text-zinc-900">
+                        ✨ Batata crocante em minutos e zero bagunça de óleo na cozinha! | Shopee
+                      </p>
+                      <p className="mt-1.5 font-semibold text-zinc-800">
+                        🛍️ Fritadeira Air Fryer 4L Preta Antiaderente
+                      </p>
+                    </>
                   ) : (
-                    <p className="font-semibold text-zinc-900">
-                      🏷️ OFERTA ENCONTRADA! | Shopee
-                    </p>
+                    <>
+                      <p className="font-semibold text-zinc-900">
+                        🏷️ OFERTA ENCONTRADA! | Shopee
+                      </p>
+                      <p className="mt-1.5 font-semibold text-zinc-800">
+                        Fritadeira Air Fryer 4L Preta Antiaderente
+                      </p>
+                    </>
                   )}
                   <p className="mt-1.5 text-zinc-500 line-through">
                     ❌ De: R$ 349,90

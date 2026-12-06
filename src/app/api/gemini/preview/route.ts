@@ -46,8 +46,11 @@ export async function POST(request: Request) {
     const mensagemCompletaPreview = [
       `✨ *${resultado.texto}* | *Shopee*`,
       '',
+      `🛍️ *${titulo}*`,
+      '',
       '❌ De: ~R$ 129,90~',
       '✅ Por: *R$ 69,90* (*46% OFF*)',
+      '💸 Economia de *R$ 60,00*',
       '',
       '🛒 *Compre aqui:*',
       `https://shope.ee/exemplo${rodape}`,

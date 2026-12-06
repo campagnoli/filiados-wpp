@@ -125,7 +125,13 @@ export async function processarEDeduplicarOfertas(
 
     const ultimoPreco = Number(registro.ultimo_preco);
     const menorHistorico = Number(registro.menor_preco_historico);
-    const caiuPreco = oferta.preco_atual < ultimoPreco;
+    const diferencaReais = ultimoPreco - oferta.preco_atual;
+    const quedaPercentual =
+      ultimoPreco > 0 ? (diferencaReais / ultimoPreco) * 100 : 0;
+    // Só considera queda real digna de novo disparo se cair ao menos 5% ou R$ 3,00
+    const caiuPreco =
+      oferta.preco_atual < ultimoPreco &&
+      (quedaPercentual >= 5 || diferencaReais >= 3);
     const ehMenorHistorico = oferta.preco_atual < menorHistorico;
 
     const { error: erroUpdate } = await supabaseAdmin
