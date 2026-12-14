@@ -1,4 +1,4 @@
-import { supabaseAdmin } from '@/lib/supabase';
+import { getSql } from '@/lib/db';
 import { formatarMensagemOferta } from '@/services/formatador';
 import type {
   HistoricoOfertaRow,
@@ -34,22 +34,26 @@ async function buscarHistoricoExistente(
 
   const existentes = new Map<string, HistoricoOfertaRow>();
 
+  const sql = getSql();
+
   const consultas = Array.from(porMarketplace.entries()).map(
     async ([marketplace, itemIds]) => {
-      const { data, error } = await supabaseAdmin
-        .from('historico_ofertas')
-        .select('*')
-        .eq('marketplace', marketplace)
-        .in('item_id', itemIds);
+      try {
+        const data = await sql<HistoricoOfertaRow[]>`
+          SELECT *
+          FROM public.historico_ofertas
+          WHERE marketplace = ${marketplace}
+            AND item_id = ANY(${itemIds})
+        `;
 
-      if (error) {
+        for (const row of data) {
+          existentes.set(`${row.marketplace}:${row.item_id}`, row);
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
         throw new Error(
-          `Erro ao consultar historico_ofertas (${marketplace}): ${error.message}`,
+          `Erro ao consultar historico_ofertas (${marketplace}): ${message}`,
         );
-      }
-
-      for (const row of (data ?? []) as HistoricoOfertaRow[]) {
-        existentes.set(`${row.marketplace}:${row.item_id}`, row);
       }
     },
   );
@@ -59,7 +63,7 @@ async function buscarHistoricoExistente(
 }
 
 /**
- * Compara as ofertas capturadas com o histórico no Supabase, atualiza os preços
+ * Compara as ofertas capturadas com o histórico no PostgreSQL, atualiza os preços
  * e enfileira apenas ofertas inéditas ou com queda real de preço.
  */
 export async function processarEDeduplicarOfertas(
@@ -75,6 +79,7 @@ export async function processarEDeduplicarOfertas(
     };
   }
 
+  const sql = getSql();
   const existentes = await buscarHistoricoExistente(ofertas);
   const filaParaInserir: NovaEntradaFila[] = [];
   const agoraIso = new Date().toISOString();
@@ -88,34 +93,52 @@ export async function processarEDeduplicarOfertas(
     const registro = existentes.get(chave);
 
     if (!registro) {
-      const { data: inserido, error: erroInsert } = await supabaseAdmin
-        .from('historico_ofertas')
-        .insert({
-          marketplace: oferta.marketplace,
-          item_id: oferta.item_id,
-          titulo: oferta.titulo,
-          url_original: oferta.url_original,
-          url_afiliado: oferta.url_afiliado,
-          imagem_url: oferta.imagem_url,
-          preco_anterior: oferta.preco_anterior,
-          ultimo_preco: oferta.preco_atual,
-          menor_preco_historico: oferta.preco_atual,
-          percentual_desconto: oferta.percentual_desconto,
-          atualizado_em: agoraIso,
-        })
-        .select('id')
-        .single();
+      let inseridoId: number | null = null;
+      try {
+        const [inserido] = await sql<{ id: number }[]>`
+          INSERT INTO public.historico_ofertas (
+            marketplace,
+            item_id,
+            titulo,
+            url_original,
+            url_afiliado,
+            imagem_url,
+            preco_anterior,
+            ultimo_preco,
+            menor_preco_historico,
+            percentual_desconto,
+            atualizado_em
+          ) VALUES (
+            ${oferta.marketplace},
+            ${oferta.item_id},
+            ${oferta.titulo},
+            ${oferta.url_original},
+            ${oferta.url_afiliado},
+            ${oferta.imagem_url},
+            ${oferta.preco_anterior},
+            ${oferta.preco_atual},
+            ${oferta.preco_atual},
+            ${oferta.percentual_desconto},
+            ${agoraIso}
+          )
+          RETURNING id
+        `;
+        inseridoId = inserido?.id ?? null;
+      } catch (erroInsert) {
+        const msg =
+          erroInsert instanceof Error ? erroInsert.message : String(erroInsert);
+        console.warn(`[Deduplicador] Falha ao inserir ${chave}: ${msg}`);
+        continue;
+      }
 
-      if (erroInsert || !inserido) {
-        console.warn(
-          `[Deduplicador] Falha ao inserir ${chave}: ${erroInsert?.message ?? 'sem retorno'}`,
-        );
+      if (!inseridoId) {
+        console.warn(`[Deduplicador] Falha ao inserir ${chave}: sem retorno`);
         continue;
       }
 
       novas += 1;
       filaParaInserir.push({
-        oferta_id: inserido.id as number,
+        oferta_id: inseridoId,
         mensagem_formatada: formatarMensagemOferta(oferta),
         imagem_url: oferta.imagem_url,
         status: 'pendente',
@@ -134,25 +157,24 @@ export async function processarEDeduplicarOfertas(
       (quedaPercentual >= 5 || diferencaReais >= 3);
     const ehMenorHistorico = oferta.preco_atual < menorHistorico;
 
-    const { error: erroUpdate } = await supabaseAdmin
-      .from('historico_ofertas')
-      .update({
-        titulo: oferta.titulo,
-        url_original: oferta.url_original,
-        url_afiliado: oferta.url_afiliado,
-        imagem_url: oferta.imagem_url,
-        preco_anterior: caiuPreco ? ultimoPreco : oferta.preco_anterior,
-        ultimo_preco: oferta.preco_atual,
-        menor_preco_historico: ehMenorHistorico ? oferta.preco_atual : menorHistorico,
-        percentual_desconto: oferta.percentual_desconto,
-        atualizado_em: agoraIso,
-      })
-      .eq('id', registro.id);
-
-    if (erroUpdate) {
-      console.warn(
-        `[Deduplicador] Falha ao atualizar ${chave}: ${erroUpdate.message}`,
-      );
+    try {
+      await sql`
+        UPDATE public.historico_ofertas
+        SET titulo = ${oferta.titulo},
+            url_original = ${oferta.url_original},
+            url_afiliado = ${oferta.url_afiliado},
+            imagem_url = ${oferta.imagem_url},
+            preco_anterior = ${caiuPreco ? ultimoPreco : oferta.preco_anterior},
+            ultimo_preco = ${oferta.preco_atual},
+            menor_preco_historico = ${ehMenorHistorico ? oferta.preco_atual : menorHistorico},
+            percentual_desconto = ${oferta.percentual_desconto},
+            atualizado_em = ${agoraIso}
+        WHERE id = ${registro.id}
+      `;
+    } catch (erroUpdate) {
+      const msg =
+        erroUpdate instanceof Error ? erroUpdate.message : String(erroUpdate);
+      console.warn(`[Deduplicador] Falha ao atualizar ${chave}: ${msg}`);
       continue;
     }
 
@@ -175,14 +197,22 @@ export async function processarEDeduplicarOfertas(
 
   let enfileiradas = 0;
   if (filaParaInserir.length > 0) {
-    const { error: erroFila } = await supabaseAdmin
-      .from('fila_disparos')
-      .insert(filaParaInserir);
-
-    if (erroFila) {
-      throw new Error(`Erro ao enfileirar disparos: ${erroFila.message}`);
+    try {
+      await sql`
+        INSERT INTO public.fila_disparos ${sql(
+          filaParaInserir,
+          'oferta_id',
+          'mensagem_formatada',
+          'imagem_url',
+          'status',
+        )}
+      `;
+      enfileiradas = filaParaInserir.length;
+    } catch (erroFila) {
+      const msg =
+        erroFila instanceof Error ? erroFila.message : String(erroFila);
+      throw new Error(`Erro ao enfileirar disparos: ${msg}`);
     }
-    enfileiradas = filaParaInserir.length;
   }
 
   return {

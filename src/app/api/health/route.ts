@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { isAdminOrCronAuthorized } from '@/lib/auth';
-import { supabaseAdmin } from '@/lib/supabase';
+import { getSql } from '@/lib/db';
 
 export async function GET(request: Request) {
   if (!(await isAdminOrCronAuthorized(request))) {
@@ -10,22 +10,8 @@ export async function GET(request: Request) {
   const timestamp = new Date().toISOString();
 
   try {
-    const { error } = await supabaseAdmin
-      .from('historico_ofertas')
-      .select('id')
-      .limit(1);
-
-    if (error) {
-      return NextResponse.json(
-        {
-          status: 'error',
-          database: 'disconnected',
-          error: error.message,
-          timestamp,
-        },
-        { status: 500 },
-      );
-    }
+    const sql = getSql();
+    await sql`SELECT 1 FROM public.historico_ofertas LIMIT 1`;
 
     return NextResponse.json({
       status: 'ok',

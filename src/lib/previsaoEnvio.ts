@@ -4,7 +4,7 @@ import {
   obterGruposParaHorarioEnvio,
   type GrupoBusca,
   type RegraHorario,
-} from '@/lib/configuracoes';
+} from '@/lib/configuracoesShared';
 
 export interface ItemParaPrevisao {
   id: number;

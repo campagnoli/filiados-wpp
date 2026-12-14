@@ -5,7 +5,7 @@ import {
   obterConfiguracoesAtivas,
   obterHoraAtualBrasilia,
 } from '@/lib/configuracoes';
-import { supabaseAdmin } from '@/lib/supabase';
+import { getSql, isDatabaseConfigured } from '@/lib/db';
 
 function obterInicioDiaBrasiliaIso(): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -26,10 +26,7 @@ export async function GET(request: Request) {
   }
 
   const integracoes = {
-    supabase: Boolean(
-      process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() &&
-        process.env.SUPABASE_SERVICE_ROLE_KEY?.trim(),
-    ),
+    postgres: isDatabaseConfigured(),
     mercadolivre: Boolean(
       process.env.ML_AFFILIATE_TAG?.trim() &&
         process.env.ML_AFFILIATE_TOOL?.trim() &&
@@ -73,86 +70,70 @@ export async function GET(request: Request) {
   };
 
   try {
+    const sql = getSql();
     const umaHoraAtrasIso = new Date(Date.now() - 3_600_000).toISOString();
     const inicioDiaIso = obterInicioDiaBrasiliaIso();
 
     const [
-      historicoRes,
-      pendenteRes,
-      enviadoRes,
-      erroRes,
-      ultimoEnvioRes,
-      ultimaCapturaRes,
-      enviadosHoraRes,
-      enviadosDiaRes,
-      primeiroHoraRes,
+      [historicoRow],
+      [filaResumo],
+      [ultimoEnvioRow],
+      [ultimaCapturaRow],
+      [primeiroHoraRow],
     ] = await Promise.all([
-      supabaseAdmin
-        .from('historico_ofertas')
-        .select('id', { count: 'exact', head: true }),
-      supabaseAdmin
-        .from('fila_disparos')
-        .select('id', { count: 'exact', head: true })
-        .eq('status', 'pendente'),
-      supabaseAdmin
-        .from('fila_disparos')
-        .select('id', { count: 'exact', head: true })
-        .eq('status', 'enviado'),
-      supabaseAdmin
-        .from('fila_disparos')
-        .select('id', { count: 'exact', head: true })
-        .eq('status', 'erro'),
-      supabaseAdmin
-        .from('fila_disparos')
-        .select('enviado_em')
-        .eq('status', 'enviado')
-        .not('enviado_em', 'is', null)
-        .order('enviado_em', { ascending: false })
-        .limit(1)
-        .maybeSingle(),
-      supabaseAdmin
-        .from('historico_ofertas')
-        .select('atualizado_em')
-        .not('atualizado_em', 'is', null)
-        .order('atualizado_em', { ascending: false })
-        .limit(1)
-        .maybeSingle(),
-      supabaseAdmin
-        .from('fila_disparos')
-        .select('id', { count: 'exact', head: true })
-        .eq('status', 'enviado')
-        .gte('enviado_em', umaHoraAtrasIso),
-      supabaseAdmin
-        .from('fila_disparos')
-        .select('id', { count: 'exact', head: true })
-        .eq('status', 'enviado')
-        .gte('enviado_em', inicioDiaIso),
-      supabaseAdmin
-        .from('fila_disparos')
-        .select('enviado_em')
-        .eq('status', 'enviado')
-        .gte('enviado_em', umaHoraAtrasIso)
-        .order('enviado_em', { ascending: true })
-        .limit(1)
-        .maybeSingle(),
+      sql<{ total: number }[]>`
+        SELECT COUNT(*) AS total FROM public.historico_ofertas
+      `,
+      sql<{
+        pendente: number;
+        enviado: number;
+        erro: number;
+        enviados_hora: number;
+        enviados_dia: number;
+      }[]>`
+        SELECT
+          COUNT(*) FILTER (WHERE status = 'pendente') AS pendente,
+          COUNT(*) FILTER (WHERE status = 'enviado') AS enviado,
+          COUNT(*) FILTER (WHERE status = 'erro') AS erro,
+          COUNT(*) FILTER (WHERE status = 'enviado' AND enviado_em >= ${umaHoraAtrasIso}) AS enviados_hora,
+          COUNT(*) FILTER (WHERE status = 'enviado' AND enviado_em >= ${inicioDiaIso}) AS enviados_dia
+        FROM public.fila_disparos
+      `,
+      sql<{ enviado_em: string }[]>`
+        SELECT enviado_em
+        FROM public.fila_disparos
+        WHERE status = 'enviado' AND enviado_em IS NOT NULL
+        ORDER BY enviado_em DESC
+        LIMIT 1
+      `,
+      sql<{ atualizado_em: string }[]>`
+        SELECT atualizado_em
+        FROM public.historico_ofertas
+        WHERE atualizado_em IS NOT NULL
+        ORDER BY atualizado_em DESC
+        LIMIT 1
+      `,
+      sql<{ enviado_em: string }[]>`
+        SELECT enviado_em
+        FROM public.fila_disparos
+        WHERE status = 'enviado' AND enviado_em >= ${umaHoraAtrasIso}
+        ORDER BY enviado_em ASC
+        LIMIT 1
+      `,
     ]);
 
-    if (!historicoRes.error) {
-      metricas = {
-        historicoTotal: historicoRes.count ?? 0,
-        filaPendente: pendenteRes.count ?? 0,
-        filaEnviado: enviadoRes.count ?? 0,
-        filaErro: erroRes.count ?? 0,
-        enviadosNaHora: enviadosHoraRes.count ?? 0,
-        enviadosHoje: enviadosDiaRes.count ?? 0,
-        primeiroEnvioNaHoraEm:
-          (primeiroHoraRes.data?.enviado_em as string | null) ?? null,
-        ultimoEnvioEm: (ultimoEnvioRes.data?.enviado_em as string | null) ?? null,
-        ultimaCapturaEm:
-          (ultimaCapturaRes.data?.atualizado_em as string | null) ?? null,
-        bancoConectado: true,
-      };
-    }
+    metricas = {
+      historicoTotal: historicoRow?.total ?? 0,
+      filaPendente: filaResumo?.pendente ?? 0,
+      filaEnviado: filaResumo?.enviado ?? 0,
+      filaErro: filaResumo?.erro ?? 0,
+      enviadosNaHora: filaResumo?.enviados_hora ?? 0,
+      enviadosHoje: filaResumo?.enviados_dia ?? 0,
+      primeiroEnvioNaHoraEm: primeiroHoraRow?.enviado_em ?? null,
+      ultimoEnvioEm: ultimoEnvioRow?.enviado_em ?? null,
+      ultimaCapturaEm: ultimaCapturaRow?.atualizado_em ?? null,
+      bancoConectado: true,
+    };
   } catch {
     metricas.bancoConectado = false;
   }

@@ -7,7 +7,7 @@ import {
   selecionarLoteComDiversidade,
   type ItemFilaDiversidade,
 } from '@/lib/diversidadeOfertas';
-import { supabaseAdmin } from '@/lib/supabase';
+import { getSql } from '@/lib/db';
 import { gerarChamadaGemini } from '@/services/ai/geminiCopy';
 import { enviarMensagemWhatsApp } from '@/services/disparadores/whatsapp';
 import type { FilaDisparoRow } from '@/types/ofertas';
@@ -115,50 +115,83 @@ export async function processarFilaDisparos(
   );
   const nomeFaixa = faixaAtiva?.nome ?? 'Todos os grupos';
 
-  const [pendentesRecentesRes, pendentesAntigosRes, recentesRes] =
+  const sql = getSql();
+
+  const [pendentesRecentes, pendentesAntigos, enviadosRecentes] =
     await Promise.all([
       // Busca os 800 pendentes mais recentes para garantir cobertura de todos os grupos
       // mesmo quando há milhares de itens antigos acumulados na fila.
-      supabaseAdmin
-        .from('fila_disparos')
-        .select('*, historico_ofertas(titulo, item_id, marketplace, ultimo_preco, percentual_desconto)')
-        .eq('status', 'pendente')
-        .order('criado_em', { ascending: false })
-        .limit(800),
-      supabaseAdmin
-        .from('fila_disparos')
-        .select('*, historico_ofertas(titulo, item_id, marketplace, ultimo_preco, percentual_desconto)')
-        .eq('status', 'pendente')
-        .order('criado_em', { ascending: true })
-        .limit(200),
-      supabaseAdmin
-        .from('fila_disparos')
-        .select(
-          'id, mensagem_formatada, criado_em, enviado_em, historico_ofertas(titulo, item_id, marketplace)',
-        )
-        .eq('status', 'enviado')
-        .order('enviado_em', { ascending: false })
-        .limit(30),
+      sql<FilaComDetalhes[]>`
+        SELECT
+          f.*,
+          CASE
+            WHEN h.id IS NOT NULL THEN json_build_object(
+              'titulo', h.titulo,
+              'item_id', h.item_id,
+              'marketplace', h.marketplace,
+              'ultimo_preco', h.ultimo_preco,
+              'percentual_desconto', h.percentual_desconto
+            )
+            ELSE NULL
+          END AS historico_ofertas
+        FROM public.fila_disparos f
+        LEFT JOIN public.historico_ofertas h ON h.id = f.oferta_id
+        WHERE f.status = 'pendente'
+        ORDER BY f.criado_em DESC
+        LIMIT 800
+      `,
+      sql<FilaComDetalhes[]>`
+        SELECT
+          f.*,
+          CASE
+            WHEN h.id IS NOT NULL THEN json_build_object(
+              'titulo', h.titulo,
+              'item_id', h.item_id,
+              'marketplace', h.marketplace,
+              'ultimo_preco', h.ultimo_preco,
+              'percentual_desconto', h.percentual_desconto
+            )
+            ELSE NULL
+          END AS historico_ofertas
+        FROM public.fila_disparos f
+        LEFT JOIN public.historico_ofertas h ON h.id = f.oferta_id
+        WHERE f.status = 'pendente'
+        ORDER BY f.criado_em ASC
+        LIMIT 200
+      `,
+      sql<ItemFilaDiversidade[]>`
+        SELECT
+          f.id,
+          f.mensagem_formatada,
+          f.criado_em,
+          f.enviado_em,
+          CASE
+            WHEN h.id IS NOT NULL THEN json_build_object(
+              'titulo', h.titulo,
+              'item_id', h.item_id,
+              'marketplace', h.marketplace
+            )
+            ELSE NULL
+          END AS historico_ofertas
+        FROM public.fila_disparos f
+        LEFT JOIN public.historico_ofertas h ON h.id = f.oferta_id
+        WHERE f.status = 'enviado'
+        ORDER BY f.enviado_em DESC
+        LIMIT 30
+      `,
     ]);
-
-  if (pendentesRecentesRes.error) {
-    throw new Error(
-      `Erro ao buscar fila_disparos: ${pendentesRecentesRes.error.message}`,
-    );
-  }
 
   // Mescla pendentes recentes + antigos sem duplicar, priorizando ofertas mais frescas
   const pendentesMap = new Map<number, FilaComDetalhes>();
-  for (const item of (pendentesRecentesRes.data ?? []) as FilaComDetalhes[]) {
+  for (const item of pendentesRecentes) {
     pendentesMap.set(item.id, item);
   }
-  for (const item of (pendentesAntigosRes.data ?? []) as FilaComDetalhes[]) {
+  for (const item of pendentesAntigos) {
     if (!pendentesMap.has(item.id)) {
       pendentesMap.set(item.id, item);
     }
   }
   const pendentes = Array.from(pendentesMap.values());
-  const enviadosRecentes = (recentesRes.data ?? []) as ItemFilaDiversidade[];
 
   const { selecionados: lote, puladosPorRepeticao } =
     selecionarLoteComDiversidade(pendentes, {
@@ -290,27 +323,26 @@ export async function processarFilaDisparos(
     if (resultado.ok) {
       enviadas += 1;
       falhasConsecutivas = 0;
-      await supabaseAdmin
-        .from('fila_disparos')
-        .update({
-          status: 'enviado',
-          tentativas,
-          erro_log: null,
-          enviado_em: new Date().toISOString(),
-        })
-        .eq('id', item.id);
+      await sql`
+        UPDATE public.fila_disparos
+        SET status = 'enviado',
+            tentativas = ${tentativas},
+            erro_log = NULL,
+            enviado_em = ${new Date().toISOString()}
+        WHERE id = ${item.id}
+      `;
     } else {
       falhas += 1;
       falhasConsecutivas += 1;
       const statusFinal = tentativas >= MAX_TENTATIVAS ? 'erro' : 'pendente';
-      await supabaseAdmin
-        .from('fila_disparos')
-        .update({
-          status: statusFinal,
-          tentativas,
-          erro_log: resultado.erro ?? 'Erro desconhecido ao enviar WhatsApp',
-        })
-        .eq('id', item.id);
+      const erroLog = resultado.erro ?? 'Erro desconhecido ao enviar WhatsApp';
+      await sql`
+        UPDATE public.fila_disparos
+        SET status = ${statusFinal},
+            tentativas = ${tentativas},
+            erro_log = ${erroLog}
+        WHERE id = ${item.id}
+      `;
 
       // Circuit breaker anti-bloqueio: interrompe o lote se a API falhar em sequência
       if (config.antiSpamAtivo && falhasConsecutivas >= MAX_FALHAS_CONSECUTIVAS) {

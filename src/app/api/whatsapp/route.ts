@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { isAdminOrCronAuthorized } from '@/lib/auth';
 import { obterConfiguracoesAtivas } from '@/lib/configuracoes';
-import { supabaseAdmin } from '@/lib/supabase';
+import { getSql } from '@/lib/db';
 import { getEvolutionConfig } from '@/services/disparadores/whatsapp';
 
 interface EvolutionGroup {
@@ -22,7 +22,7 @@ export async function GET(request: Request) {
     return NextResponse.json(
       {
         error:
-          'Variáveis da Evolution API (URL, KEY, INSTANCE) não configuradas na Vercel.',
+          'Variáveis da Evolution API (EVOLUTION_API_URL, EVOLUTION_API_KEY, EVOLUTION_INSTANCE) não configuradas.',
         targetJidAtual,
       },
       { status: 400 },
@@ -150,30 +150,14 @@ export async function PUT(request: Request) {
       );
     }
 
-    const { error } = await supabaseAdmin.from('configuracoes_sistema').upsert(
-      {
-        id: 1,
-        whatsapp_target_jid: targetJid,
-        atualizado_em: new Date().toISOString(),
-      },
-      { onConflict: 'id' },
-    );
-
-    if (error) {
-      const colAusente =
-        error.message.includes('whatsapp_target_jid') ||
-        error.code === 'PGRST204' ||
-        error.code === '42703';
-
-      return NextResponse.json(
-        {
-          error: colAusente
-            ? 'Execute a migration 006_whatsapp_jid.sql no SQL Editor do Supabase.'
-            : error.message,
-        },
-        { status: colAusente ? 400 : 500 },
-      );
-    }
+    const sql = getSql();
+    await sql`
+      INSERT INTO public.configuracoes_sistema (id, whatsapp_target_jid, atualizado_em)
+      VALUES (1, ${targetJid}, ${new Date().toISOString()})
+      ON CONFLICT (id) DO UPDATE
+      SET whatsapp_target_jid = EXCLUDED.whatsapp_target_jid,
+          atualizado_em = EXCLUDED.atualizado_em
+    `;
 
     return NextResponse.json({ status: 'ok', targetJid });
   } catch (error) {

@@ -5,7 +5,7 @@ import {
   normalizarGruposBusca,
   normalizarRegrasHorario,
 } from '@/lib/configuracoes';
-import { supabaseAdmin } from '@/lib/supabase';
+import { getSql } from '@/lib/db';
 import type { Marketplace } from '@/types/ofertas';
 
 const MARKETPLACES_VALIDOS: readonly Marketplace[] = [
@@ -242,103 +242,111 @@ export async function PUT(request: Request) {
       );
     }
 
-    const payload: Record<string, unknown> = {
-      id: 1,
-      termos_busca: termos,
-      desconto_minimo_percentual: desconto,
-      termos_por_ciclo: porCiclo,
-      mensagens_por_execucao: msgsPorExecucao,
-      intervalo_disparo_minutos: intervaloMin,
-      enviar_com_imagem: enviarComImagem,
-      rodape_mensagem: rodapeMensagem,
-      preco_minimo: precoMinimo,
-      preco_maximo: precoMaximo,
-      palavras_proibidas: palavrasProibidas,
-      marketplaces_ativos: marketplacesAtivos,
-      silencio_ativo: silencioAtivo,
-      silencio_inicio: Number.isInteger(silencioInicio) ? silencioInicio : 23,
-      silencio_fim: Number.isInteger(silencioFim) ? silencioFim : 7,
-      antispam_ativo: antiSpamAtivo,
-      delay_min_segundos: delayMinSegundos,
-      delay_max_segundos: delayMaxSegundos,
-      limite_hora_envios: limiteHoraEnvios,
-      limite_diario_envios: limiteDiarioEnvios,
-      diversidade_ativa: diversidadeAtiva,
-      cooldown_produto_horas: cooldownProdutoHoras,
-      janela_sem_repetir: janelaSemRepetir,
-      gemini_copy_ativa: geminiCopyAtiva,
-      gemini_instrucao_extra: geminiInstrucaoExtra,
-      gemini_modelo: geminiModelo,
-      atualizado_em: new Date().toISOString(),
-    };
+    const sql = getSql();
+    const agoraIso = new Date().toISOString();
+    const silencioInicioVal = Number.isInteger(silencioInicio)
+      ? silencioInicio
+      : 23;
+    const silencioFimVal = Number.isInteger(silencioFim) ? silencioFim : 7;
+    const gruposJson = grupos.length > 0 ? sql.json(grupos as never) : null;
+    const regrasHorarioJson =
+      regrasHorario.length > 0 ? sql.json(regrasHorario as never) : null;
 
-    if (geminiApiKey) {
-      payload.gemini_api_key = geminiApiKey;
-    }
-
-    if (grupos.length > 0) {
-      payload.grupos_busca = grupos;
-    }
-
-    if (regrasHorario.length > 0) {
-      payload.regras_horario = regrasHorario;
-    }
-
-    let { error } = await supabaseAdmin
-      .from('configuracoes_sistema')
-      .upsert(payload, { onConflict: 'id' });
-
-    if (
-      error &&
-      (error.message.includes('antispam_ativo') ||
-        error.message.includes('delay_min_segundos') ||
-        error.message.includes('diversidade_ativa') ||
-        error.message.includes('cooldown_produto_horas') ||
-        error.message.includes('janela_sem_repetir') ||
-        error.message.includes('limite_hora_envios') ||
-        error.message.includes('limite_diario_envios'))
-    ) {
-      const payloadSem013 = { ...payload };
-      delete payloadSem013.antispam_ativo;
-      delete payloadSem013.delay_min_segundos;
-      delete payloadSem013.delay_max_segundos;
-      delete payloadSem013.limite_hora_envios;
-      delete payloadSem013.limite_diario_envios;
-      delete payloadSem013.diversidade_ativa;
-      delete payloadSem013.cooldown_produto_horas;
-      delete payloadSem013.janela_sem_repetir;
-
-      const retry = await supabaseAdmin
-        .from('configuracoes_sistema')
-        .upsert(payloadSem013, { onConflict: 'id' });
-      error = retry.error;
-    }
-
-    if (error) {
-      const tabelaAusente =
-        error.message.includes('configuracoes_sistema') ||
-        error.message.includes('grupos_busca') ||
-        error.message.includes('regras_horario') ||
-        error.message.includes('enviar_com_imagem') ||
-        error.message.includes('rodape_mensagem') ||
-        error.message.includes('preco_minimo') ||
-        error.message.includes('palavras_proibidas') ||
-        error.message.includes('silencio_ativo') ||
-        error.message.includes('mensagens_por_execucao') ||
-        error.message.includes('intervalo_disparo_minutos') ||
-        error.code === '42P01' ||
-        error.code === 'PGRST204' ||
-        error.code === 'PGRST205';
-
-      return NextResponse.json(
-        {
-          error: tabelaAusente
-            ? 'Execute as migrations 002 a 010 no SQL Editor do Supabase.'
-            : error.message,
-        },
-        { status: tabelaAusente ? 400 : 500 },
-      );
-    }
+    await sql`
+      INSERT INTO public.configuracoes_sistema (
+        id,
+        termos_busca,
+        desconto_minimo_percentual,
+        termos_por_ciclo,
+        mensagens_por_execucao,
+        intervalo_disparo_minutos,
+        enviar_com_imagem,
+        rodape_mensagem,
+        preco_minimo,
+        preco_maximo,
+        palavras_proibidas,
+        marketplaces_ativos,
+        silencio_ativo,
+        silencio_inicio,
+        silencio_fim,
+        antispam_ativo,
+        delay_min_segundos,
+        delay_max_segundos,
+        limite_hora_envios,
+        limite_diario_envios,
+        diversidade_ativa,
+        cooldown_produto_horas,
+        janela_sem_repetir,
+        gemini_copy_ativa,
+        gemini_instrucao_extra,
+        gemini_modelo,
+        gemini_api_key,
+        grupos_busca,
+        regras_horario,
+        atualizado_em
+      ) VALUES (
+        1,
+        ${termos},
+        ${desconto},
+        ${porCiclo},
+        ${msgsPorExecucao},
+        ${intervaloMin},
+        ${enviarComImagem},
+        ${rodapeMensagem},
+        ${precoMinimo},
+        ${precoMaximo},
+        ${palavrasProibidas},
+        ${marketplacesAtivos},
+        ${silencioAtivo},
+        ${silencioInicioVal},
+        ${silencioFimVal},
+        ${antiSpamAtivo},
+        ${delayMinSegundos},
+        ${delayMaxSegundos},
+        ${limiteHoraEnvios},
+        ${limiteDiarioEnvios},
+        ${diversidadeAtiva},
+        ${cooldownProdutoHoras},
+        ${janelaSemRepetir},
+        ${geminiCopyAtiva},
+        ${geminiInstrucaoExtra},
+        ${geminiModelo},
+        ${geminiApiKey ?? null},
+        ${gruposJson},
+        ${regrasHorarioJson},
+        ${agoraIso}
+      )
+      ON CONFLICT (id) DO UPDATE SET
+        termos_busca = EXCLUDED.termos_busca,
+        desconto_minimo_percentual = EXCLUDED.desconto_minimo_percentual,
+        termos_por_ciclo = EXCLUDED.termos_por_ciclo,
+        mensagens_por_execucao = EXCLUDED.mensagens_por_execucao,
+        intervalo_disparo_minutos = EXCLUDED.intervalo_disparo_minutos,
+        enviar_com_imagem = EXCLUDED.enviar_com_imagem,
+        rodape_mensagem = EXCLUDED.rodape_mensagem,
+        preco_minimo = EXCLUDED.preco_minimo,
+        preco_maximo = EXCLUDED.preco_maximo,
+        palavras_proibidas = EXCLUDED.palavras_proibidas,
+        marketplaces_ativos = EXCLUDED.marketplaces_ativos,
+        silencio_ativo = EXCLUDED.silencio_ativo,
+        silencio_inicio = EXCLUDED.silencio_inicio,
+        silencio_fim = EXCLUDED.silencio_fim,
+        antispam_ativo = EXCLUDED.antispam_ativo,
+        delay_min_segundos = EXCLUDED.delay_min_segundos,
+        delay_max_segundos = EXCLUDED.delay_max_segundos,
+        limite_hora_envios = EXCLUDED.limite_hora_envios,
+        limite_diario_envios = EXCLUDED.limite_diario_envios,
+        diversidade_ativa = EXCLUDED.diversidade_ativa,
+        cooldown_produto_horas = EXCLUDED.cooldown_produto_horas,
+        janela_sem_repetir = EXCLUDED.janela_sem_repetir,
+        gemini_copy_ativa = EXCLUDED.gemini_copy_ativa,
+        gemini_instrucao_extra = EXCLUDED.gemini_instrucao_extra,
+        gemini_modelo = EXCLUDED.gemini_modelo,
+        gemini_api_key = COALESCE(${geminiApiKey ?? null}, public.configuracoes_sistema.gemini_api_key),
+        grupos_busca = COALESCE(${gruposJson}, public.configuracoes_sistema.grupos_busca),
+        regras_horario = COALESCE(${regrasHorarioJson}, public.configuracoes_sistema.regras_horario),
+        atualizado_em = EXCLUDED.atualizado_em
+    `;
 
     return NextResponse.json({
       status: 'ok',
@@ -370,7 +378,7 @@ export async function PUT(request: Request) {
         geminiCopyAtiva,
         geminiInstrucaoExtra,
         geminiModelo,
-        origem: 'supabase',
+        origem: 'postgres',
       },
     });
   } catch (error) {

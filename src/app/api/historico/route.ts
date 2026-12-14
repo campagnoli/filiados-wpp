@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { isAdminOrCronAuthorized } from '@/lib/auth';
-import { supabaseAdmin } from '@/lib/supabase';
+import { getSql } from '@/lib/db';
 import { formatarMensagemOferta } from '@/services/formatador';
 import type { HistoricoOfertaRow, Marketplace } from '@/types/ofertas';
 
@@ -32,87 +32,44 @@ export async function GET(request: Request) {
         ? pageSizeRaw
         : 20;
 
-    // 1. Busca o mapa de último envio por oferta_id (do último enviado até o primeiro enviado)
-    const { data: enviosData } = await supabaseAdmin
-      .from('fila_disparos')
-      .select('oferta_id, enviado_em')
-      .eq('status', 'enviado')
-      .not('enviado_em', 'is', null)
-      .order('enviado_em', { ascending: false })
-      .limit(1000);
+    const sql = getSql();
+    const mpValido =
+      mp && (MARKETPLACES_VALIDOS as readonly string[]).includes(mp)
+        ? mp
+        : null;
+    const qPattern = q ? `%${q}%` : null;
 
-    const ultimoEnvioPorOferta = new Map<number, string>();
-    for (const row of enviosData ?? []) {
-      const ofertaId = Number(row.oferta_id);
-      const enviadoEm = row.enviado_em as string | null;
-      if (ofertaId && enviadoEm && !ultimoEnvioPorOferta.has(ofertaId)) {
-        ultimoEnvioPorOferta.set(ofertaId, enviadoEm);
-      }
-    }
+    // 1. Busca o total filtrado e a página ordenada por último envio DESC NULLS LAST, atualizado_em DESC
+    const [[countRow], itensPagina] = await Promise.all([
+      sql<{ total: number }[]>`
+        SELECT COUNT(*) AS total
+        FROM public.historico_ofertas h
+        WHERE (${mpValido}::text IS NULL OR h.marketplace = ${mpValido})
+          AND (${qPattern}::text IS NULL OR h.titulo ILIKE ${qPattern})
+      `,
+      sql<HistoricoComEnvioRow[]>`
+        WITH ultimos_envios AS (
+          SELECT oferta_id, MAX(enviado_em) AS ultimo_envio_em
+          FROM public.fila_disparos
+          WHERE status = 'enviado' AND enviado_em IS NOT NULL
+          GROUP BY oferta_id
+        )
+        SELECT
+          h.*,
+          u.ultimo_envio_em
+        FROM public.historico_ofertas h
+        LEFT JOIN ultimos_envios u ON u.oferta_id = h.id
+        WHERE (${mpValido}::text IS NULL OR h.marketplace = ${mpValido})
+          AND (${qPattern}::text IS NULL OR h.titulo ILIKE ${qPattern})
+        ORDER BY u.ultimo_envio_em DESC NULLS LAST, h.atualizado_em DESC, h.id DESC
+        LIMIT ${pageSize}
+        OFFSET ${(page - 1) * pageSize}
+      `,
+    ]);
 
-    // 2. Busca as ofertas do histórico aplicando filtros de título e marketplace
-    // Carrega em blocos de até 1000 (até 2000 registros) para ordenar com precisão
-    // do último enviado até o primeiro enviado, seguido pelos demais mais recentes.
-    const montarQuery = (from: number, to: number) => {
-      let query = supabaseAdmin
-        .from('historico_ofertas')
-        .select('*', { count: 'exact' })
-        .order('atualizado_em', { ascending: false })
-        .order('id', { ascending: false })
-        .range(from, to);
-
-      if (mp && (MARKETPLACES_VALIDOS as readonly string[]).includes(mp)) {
-        query = query.eq('marketplace', mp);
-      }
-      if (q) {
-        query = query.ilike('titulo', `%${q}%`);
-      }
-      return query;
-    };
-
-    const primeiroBloco = await montarQuery(0, 999);
-    if (primeiroBloco.error) {
-      return NextResponse.json(
-        { error: primeiroBloco.error.message },
-        { status: 500 },
-      );
-    }
-
-    const total = primeiroBloco.count ?? (primeiroBloco.data?.length ?? 0);
-    let todos = (primeiroBloco.data ?? []) as HistoricoOfertaRow[];
-
-    if (total > 1000) {
-      const segundoBloco = await montarQuery(1000, 1999);
-      if (!segundoBloco.error && segundoBloco.data) {
-        todos = todos.concat(segundoBloco.data as HistoricoOfertaRow[]);
-      }
-    }
-
-    // 3. Anexa ultimo_envio_em e ordena: último enviado -> primeiro enviado, depois capturados não enviados
-    const enriquecidos: HistoricoComEnvioRow[] = todos.map((item) => ({
-      ...item,
-      ultimo_envio_em: ultimoEnvioPorOferta.get(item.id) ?? null,
-    }));
-
-    enriquecidos.sort((a, b) => {
-      if (a.ultimo_envio_em && b.ultimo_envio_em) {
-        return (
-          new Date(b.ultimo_envio_em).getTime() -
-          new Date(a.ultimo_envio_em).getTime()
-        );
-      }
-      if (a.ultimo_envio_em && !b.ultimo_envio_em) return -1;
-      if (!a.ultimo_envio_em && b.ultimo_envio_em) return 1;
-      return (
-        new Date(b.atualizado_em).getTime() - new Date(a.atualizado_em).getTime()
-      );
-    });
-
-    const totalFiltrado = enriquecidos.length;
+    const totalFiltrado = countRow?.total ?? 0;
     const totalPages = Math.max(1, Math.ceil(totalFiltrado / pageSize));
     const paginaSegura = Math.min(page, totalPages);
-    const inicio = (paginaSegura - 1) * pageSize;
-    const itensPagina = enriquecidos.slice(inicio, inicio + pageSize);
 
     return NextResponse.json({
       itens: itensPagina,
@@ -140,20 +97,21 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'ofertaId inválido.' }, { status: 400 });
     }
 
-    const { data: oferta, error: erroBusca } = await supabaseAdmin
-      .from('historico_ofertas')
-      .select('*')
-      .eq('id', ofertaId)
-      .single();
+    const sql = getSql();
+    const [row] = await sql<HistoricoOfertaRow[]>`
+      SELECT *
+      FROM public.historico_ofertas
+      WHERE id = ${ofertaId}
+      LIMIT 1
+    `;
 
-    if (erroBusca || !oferta) {
+    if (!row) {
       return NextResponse.json(
         { error: 'Oferta não encontrada no histórico.' },
         { status: 404 },
       );
     }
 
-    const row = oferta as HistoricoOfertaRow;
     const mensagem = formatarMensagemOferta({
       marketplace: row.marketplace,
       item_id: row.item_id,
@@ -166,16 +124,19 @@ export async function POST(request: Request) {
       percentual_desconto: row.percentual_desconto,
     });
 
-    const { error: erroInsert } = await supabaseAdmin.from('fila_disparos').insert({
-      oferta_id: row.id,
-      mensagem_formatada: mensagem,
-      imagem_url: row.imagem_url,
-      status: 'pendente',
-    });
-
-    if (erroInsert) {
-      return NextResponse.json({ error: erroInsert.message }, { status: 500 });
-    }
+    await sql`
+      INSERT INTO public.fila_disparos (
+        oferta_id,
+        mensagem_formatada,
+        imagem_url,
+        status
+      ) VALUES (
+        ${row.id},
+        ${mensagem},
+        ${row.imagem_url},
+        'pendente'
+      )
+    `;
 
     return NextResponse.json({ status: 'ok', ofertaId: row.id });
   } catch (error) {

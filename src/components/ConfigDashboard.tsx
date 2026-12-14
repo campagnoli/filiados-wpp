@@ -53,7 +53,7 @@ interface WhatsAppStatusResponse {
 
 interface StatusResponse {
   integracoes: {
-    supabase: boolean;
+    postgres: boolean;
     mercadolivre: boolean;
     shopee: boolean;
     amazon: boolean;
@@ -116,7 +116,7 @@ interface StatusResponse {
     geminiKeyConfigurada?: boolean;
     geminiUltimoErro?: string | null;
     ultimaCapturaResumo?: UltimaCapturaResumo | null;
-    origem: 'supabase' | 'padrao';
+    origem: 'postgres' | 'padrao';
   };
 }
 
@@ -214,12 +214,12 @@ function IconeAba({ id }: { id: AbaId }) {
 
 const INTEGRACOES_GUIA = [
   {
-    chave: 'supabase' as const,
-    nome: 'Supabase (Banco de Dados)',
+    chave: 'postgres' as const,
+    nome: 'PostgreSQL 16 (Banco de Dados)',
     descricao:
       'Armazena o histórico de preços para evitar ofertas repetidas e gerencia a fila de envios.',
-    variaveis: ['NEXT_PUBLIC_SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'],
-    dica: 'Use a Project URL limpa (ex.: https://xxxx.supabase.co) sem /dashboard ou caminhos extras.',
+    variaveis: ['DATABASE_URL'],
+    dica: 'Exemplo: postgres://usuario:senha@postgres:5432/achados',
   },
   {
     chave: 'whatsapp' as const,
@@ -1270,7 +1270,7 @@ export function ConfigDashboard() {
 
       setFeedbackRegras({
         tipo: 'ok',
-        texto: 'Configurações salvas no Supabase e já ativas!',
+        texto: 'Configurações salvas no PostgreSQL e já ativas!',
       });
       await carregarStatus();
     } catch {
@@ -2058,7 +2058,7 @@ export function ConfigDashboard() {
 
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
               <div className="rounded-xl border border-zinc-200 bg-white p-4">
-                <p className="text-xs text-zinc-500">Banco Supabase</p>
+                <p className="text-xs text-zinc-500">Banco PostgreSQL</p>
                 <p className="mt-1 text-base font-semibold text-zinc-900">
                   {statusData
                     ? statusData.metricas.bancoConectado

@@ -3,30 +3,35 @@ import {
   TERMOS_BUSCA,
   selecionarTermosDoCiclo,
 } from '@/config/buscas';
-import { supabaseAdmin } from '@/lib/supabase';
+import {
+  horarioPertenceAFaixa,
+  obterFaixaAtivaBrasilia,
+  obterGruposParaHorarioEnvio,
+  obterHoraAtualBrasilia,
+  type ConfiguracoesAtivas,
+  type GrupoBusca,
+  type RegraHorario,
+  type UltimaCapturaResumo,
+} from '@/lib/configuracoesShared';
+import { getSql } from '@/lib/db';
 import type { Marketplace } from '@/types/ofertas';
+
+export {
+  horarioPertenceAFaixa,
+  obterFaixaAtivaBrasilia,
+  obterGruposParaHorarioEnvio,
+  obterHoraAtualBrasilia,
+  type ConfiguracoesAtivas,
+  type GrupoBusca,
+  type RegraHorario,
+  type UltimaCapturaResumo,
+};
 
 const MARKETPLACES_VALIDOS: readonly Marketplace[] = [
   'mercadolivre',
   'shopee',
   'amazon',
 ];
-
-export interface GrupoBusca {
-  id: string;
-  nome: string;
-  ativo: boolean;
-  termos: string[];
-}
-
-export interface RegraHorario {
-  id: string;
-  nome: string;
-  horaInicio: number;
-  horaFim: number;
-  grupoIds: string[];
-  ativo: boolean;
-}
 
 export const REGRAS_HORARIO_PADRAO: RegraHorario[] = [
   {
@@ -81,56 +86,6 @@ export const GRUPOS_BUSCA_PADRAO: GrupoBusca[] = [
     ],
   },
 ];
-
-export interface UltimaCapturaResumo {
-  executadoEm: string;
-  grupoNome?: string;
-  termos: string[];
-  analisadas: number;
-  novas: number;
-  quedasDePreco: number;
-  ignoradas: number;
-  enfileiradas: number;
-}
-
-export interface ConfiguracoesAtivas {
-  gruposBusca: GrupoBusca[];
-  regrasHorario: RegraHorario[];
-  termosBusca: string[];
-  descontoMinimoPercentual: number;
-  termosPorCiclo: number;
-  mensagensPorExecucao: number;
-  intervaloDisparoMinutos: number;
-  enviarComImagem: boolean;
-  rodapeMensagem: string;
-  capturaAtiva: boolean;
-  enviosAtivos: boolean;
-  precoMinimo: number;
-  precoMaximo: number;
-  palavrasProibidas: string[];
-  marketplacesAtivos: Marketplace[];
-  silencioAtivo: boolean;
-  silencioInicio: number;
-  silencioFim: number;
-  antiSpamAtivo: boolean;
-  delayMinSegundos: number;
-  delayMaxSegundos: number;
-  limiteHoraEnvios: number;
-  limiteDiarioEnvios: number;
-  diversidadeAtiva: boolean;
-  cooldownProdutoHoras: number;
-  janelaSemRepetir: number;
-  geminiCopyAtiva: boolean;
-  geminiInstrucaoExtra: string;
-  geminiModelo: string;
-  geminiApiKey?: string | null;
-  geminiKeyConfigurada: boolean;
-  geminiUltimoErro: string | null;
-  proximoIndiceBusca?: number;
-  ultimaCapturaResumo: UltimaCapturaResumo | null;
-  whatsappTargetJid: string | null;
-  origem: 'supabase' | 'padrao';
-}
 
 export function normalizarGruposBusca(raw: unknown): GrupoBusca[] {
   if (!Array.isArray(raw)) return [];
@@ -221,64 +176,6 @@ export function achatarTermosAtivos(grupos: GrupoBusca[]): string[] {
   return Array.from(termos);
 }
 
-export function obterHoraAtualBrasilia(): number {
-  const formatted = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/Sao_Paulo',
-    hour: 'numeric',
-    hour12: false,
-  }).format(new Date());
-  const hora = Number(formatted) % 24;
-  return Number.isFinite(hora) ? hora : new Date().getUTCHours();
-}
-
-export function horarioPertenceAFaixa(
-  hora: number,
-  inicio: number,
-  fim: number,
-): boolean {
-  if (inicio <= fim) {
-    return hora >= inicio && hora <= fim;
-  }
-  return hora >= inicio || hora <= fim;
-}
-
-export function obterFaixaAtivaBrasilia(
-  regrasHorario: RegraHorario[],
-  horaAtual = obterHoraAtualBrasilia(),
-): RegraHorario | null {
-  const faixasAtivas = regrasHorario.filter((r) => r.ativo);
-  return (
-    faixasAtivas.find((r) =>
-      horarioPertenceAFaixa(horaAtual, r.horaInicio, r.horaFim),
-    ) ?? null
-  );
-}
-
-/**
- * Retorna os grupos ativos permitidos para a faixa de horário atual (Brasília).
- */
-export function obterGruposParaHorarioEnvio(
-  gruposBusca: GrupoBusca[],
-  regrasHorario: RegraHorario[],
-  horaAtual = obterHoraAtualBrasilia(),
-): { grupos: GrupoBusca[]; faixaAtiva: RegraHorario | null } {
-  const faixaAtiva = obterFaixaAtivaBrasilia(regrasHorario, horaAtual);
-
-  if (faixaAtiva && faixaAtiva.grupoIds.length > 0) {
-    const gruposDaFaixa = gruposBusca.filter(
-      (g) => g.ativo && faixaAtiva.grupoIds.includes(g.id),
-    );
-    if (gruposDaFaixa.length > 0) {
-      return { grupos: gruposDaFaixa, faixaAtiva };
-    }
-  }
-
-  return {
-    grupos: gruposBusca.filter((g) => g.ativo),
-    faixaAtiva,
-  };
-}
-
 /**
  * Seleciona termos rotativos a partir de um cursor persistente (ou timestamp em segundos como fallback).
  */
@@ -350,12 +247,14 @@ export async function registrarErroGemini(
   erro: string | null,
 ): Promise<void> {
   try {
-    await supabaseAdmin
-      .from('configuracoes_sistema')
-      .update({ gemini_ultimo_erro: erro })
-      .eq('id', 1);
+    const sql = getSql();
+    await sql`
+      UPDATE public.configuracoes_sistema
+      SET gemini_ultimo_erro = ${erro}
+      WHERE id = 1
+    `;
   } catch {
-    // Silencioso caso a migration 012 ainda não tenha sido executada
+    // Silencioso caso a coluna ainda não exista
   }
 }
 
@@ -364,20 +263,20 @@ export async function registrarExecucaoCaptura(
   resumo: UltimaCapturaResumo,
 ): Promise<void> {
   try {
-    await supabaseAdmin
-      .from('configuracoes_sistema')
-      .update({
-        proximo_indice_busca: proximoIndice,
-        ultima_captura_resumo: resumo,
-      })
-      .eq('id', 1);
+    const sql = getSql();
+    await sql`
+      UPDATE public.configuracoes_sistema
+      SET proximo_indice_busca = ${proximoIndice},
+          ultima_captura_resumo = ${sql.json(resumo as never)}
+      WHERE id = 1
+    `;
   } catch {
-    // Silencioso caso a migration 005 ainda não tenha sido executada
+    // Silencioso caso a coluna ainda não exista
   }
 }
 
 /**
- * Lê as configurações dinâmicas do Supabase, com fallback seguro para os valores padrão.
+ * Lê as configurações dinâmicas do PostgreSQL, com fallback seguro para os valores padrão.
  */
 export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
   const fallback: ConfiguracoesAtivas = {
@@ -420,13 +319,15 @@ export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
   };
 
   try {
-    const { data, error } = await supabaseAdmin
-      .from('configuracoes_sistema')
-      .select('*')
-      .eq('id', 1)
-      .maybeSingle();
+    const sql = getSql();
+    const [data] = await sql<Record<string, unknown>[]>`
+      SELECT *
+      FROM public.configuracoes_sistema
+      WHERE id = 1
+      LIMIT 1
+    `;
 
-    if (error || !data) {
+    if (!data) {
       return fallback;
     }
 
@@ -604,7 +505,7 @@ export async function obterConfiguracoesAtivas(): Promise<ConfiguracoesAtivas> {
         data.whatsapp_target_jid.trim()
           ? data.whatsapp_target_jid.trim()
           : process.env.EVOLUTION_TARGET_JID?.trim() || null,
-      origem: 'supabase',
+      origem: 'postgres',
     };
   } catch {
     return fallback;

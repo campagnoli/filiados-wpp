@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { isAdminOrCronAuthorized } from '@/lib/auth';
-import { supabaseAdmin } from '@/lib/supabase';
+import { getSql } from '@/lib/db';
 
 export async function POST(request: Request) {
   if (!(await isAdminOrCronAuthorized(request))) {
@@ -13,39 +13,26 @@ export async function POST(request: Request) {
       enviosAtivos?: unknown;
     };
 
-    const payload: Record<string, unknown> = {
-      id: 1,
-      atualizado_em: new Date().toISOString(),
-    };
+    const capturaAtiva =
+      typeof body.capturaAtiva === 'boolean' ? body.capturaAtiva : null;
+    const enviosAtivos =
+      typeof body.enviosAtivos === 'boolean' ? body.enviosAtivos : null;
+    const agoraIso = new Date().toISOString();
 
-    if (typeof body.capturaAtiva === 'boolean') {
-      payload.captura_ativa = body.capturaAtiva;
-    }
-
-    if (typeof body.enviosAtivos === 'boolean') {
-      payload.envios_ativos = body.enviosAtivos;
-    }
-
-    const { error } = await supabaseAdmin
-      .from('configuracoes_sistema')
-      .upsert(payload, { onConflict: 'id' });
-
-    if (error) {
-      const colAusente =
-        error.message.includes('captura_ativa') ||
-        error.message.includes('envios_ativos') ||
-        error.code === 'PGRST204' ||
-        error.code === '42703';
-
-      return NextResponse.json(
-        {
-          error: colAusente
-            ? 'Execute a migration 009_pausa_e_nomes.sql no SQL Editor do Supabase.'
-            : error.message,
-        },
-        { status: colAusente ? 400 : 500 },
-      );
-    }
+    const sql = getSql();
+    await sql`
+      INSERT INTO public.configuracoes_sistema (id, captura_ativa, envios_ativos, atualizado_em)
+      VALUES (
+        1,
+        COALESCE(${capturaAtiva}, true),
+        COALESCE(${enviosAtivos}, true),
+        ${agoraIso}
+      )
+      ON CONFLICT (id) DO UPDATE
+      SET captura_ativa = COALESCE(${capturaAtiva}, public.configuracoes_sistema.captura_ativa),
+          envios_ativos = COALESCE(${enviosAtivos}, public.configuracoes_sistema.envios_ativos),
+          atualizado_em = EXCLUDED.atualizado_em
+    `;
 
     return NextResponse.json({
       status: 'ok',

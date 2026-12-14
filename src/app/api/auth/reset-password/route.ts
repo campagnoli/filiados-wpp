@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { createFreshSupabaseClient, supabaseAdmin } from '@/lib/supabase';
+import { hashPassword, hashResetToken } from '@/lib/auth';
+import { getSql } from '@/lib/db';
 
 export async function POST(request: Request) {
   try {
@@ -17,37 +18,42 @@ export async function POST(request: Request) {
       );
     }
 
-    let userId: string | null = null;
-
-    if (body.accessToken) {
-      const { data, error } = await supabaseAdmin.auth.getUser(body.accessToken);
-      if (!error && data.user) {
-        userId = data.user.id;
-      }
-    } else if (body.tokenHash) {
-      const authClient = createFreshSupabaseClient();
-      const { data, error } = await authClient.auth.verifyOtp({
-        token_hash: body.tokenHash,
-        type: 'recovery',
-      });
-      if (!error && data.user) {
-        userId = data.user.id;
-      }
-    }
-
-    if (!userId) {
+    const rawToken = (body.tokenHash || body.accessToken || '').trim();
+    if (!rawToken) {
       return NextResponse.json(
         { error: 'Link de redefinição inválido ou expirado. Solicite um novo.' },
         { status: 401 },
       );
     }
 
-    const { error: updateError } =
-      await supabaseAdmin.auth.admin.updateUserById(userId, { password });
+    const sql = getSql();
+    const tokenHash = hashResetToken(rawToken);
 
-    if (updateError) {
-      return NextResponse.json({ error: updateError.message }, { status: 400 });
+    const [user] = await sql<{ id: string }[]>`
+      SELECT id
+      FROM public.usuarios
+      WHERE reset_token_hash = ${tokenHash}
+        AND reset_token_expira_em > now()
+      LIMIT 1
+    `;
+
+    if (!user) {
+      return NextResponse.json(
+        { error: 'Link de redefinição inválido ou expirado. Solicite um novo.' },
+        { status: 401 },
+      );
     }
+
+    const senhaHash = hashPassword(password);
+
+    await sql`
+      UPDATE public.usuarios
+      SET senha_hash = ${senhaHash},
+          must_change_password = false,
+          reset_token_hash = NULL,
+          reset_token_expira_em = NULL
+      WHERE id = ${user.id}
+    `;
 
     return NextResponse.json({ status: 'ok' });
   } catch (error) {

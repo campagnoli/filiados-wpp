@@ -5,7 +5,7 @@ import {
   obterConfiguracoesAtivas,
   obterHoraAtualBrasilia,
 } from '@/lib/configuracoes';
-import { supabaseAdmin } from '@/lib/supabase';
+import { getSql } from '@/lib/db';
 import { processarFilaDisparos } from '@/services/ofertas/processarFila';
 
 export const maxDuration = 60;
@@ -83,14 +83,14 @@ export async function GET(request: Request) {
 
     // Controle de intervalo mínimo (+ jitter anti-spam)
     if (!ehManual && config.intervaloDisparoMinutos > 0) {
-      const { data: ultimoEnvio } = await supabaseAdmin
-        .from('fila_disparos')
-        .select('enviado_em')
-        .eq('status', 'enviado')
-        .not('enviado_em', 'is', null)
-        .order('enviado_em', { ascending: false })
-        .limit(1)
-        .maybeSingle();
+      const sql = getSql();
+      const [ultimoEnvio] = await sql<{ enviado_em: string }[]>`
+        SELECT enviado_em
+        FROM public.fila_disparos
+        WHERE status = 'enviado' AND enviado_em IS NOT NULL
+        ORDER BY enviado_em DESC
+        LIMIT 1
+      `;
 
       if (ultimoEnvio?.enviado_em) {
         const ultimoMs = new Date(ultimoEnvio.enviado_em).getTime();
@@ -122,28 +122,25 @@ export async function GET(request: Request) {
       config.antiSpamAtivo &&
       (config.limiteHoraEnvios > 0 || config.limiteDiarioEnvios > 0)
     ) {
+      const sql = getSql();
       const umaHoraAtrasIso = new Date(Date.now() - 3_600_000).toISOString();
       const inicioDiaIso = obterInicioDiaBrasiliaIso();
 
-      const [horaRes, diaRes] = await Promise.all([
-        config.limiteHoraEnvios > 0
-          ? supabaseAdmin
-              .from('fila_disparos')
-              .select('id', { count: 'exact', head: true })
-              .eq('status', 'enviado')
-              .gte('enviado_em', umaHoraAtrasIso)
-          : Promise.resolve({ count: 0 }),
-        config.limiteDiarioEnvios > 0
-          ? supabaseAdmin
-              .from('fila_disparos')
-              .select('id', { count: 'exact', head: true })
-              .eq('status', 'enviado')
-              .gte('enviado_em', inicioDiaIso)
-          : Promise.resolve({ count: 0 }),
-      ]);
+      const [contagens] = await sql<{
+        enviados_hora: number;
+        enviados_dia: number;
+      }[]>`
+        SELECT
+          COUNT(*) FILTER (WHERE enviado_em >= ${umaHoraAtrasIso}) AS enviados_hora,
+          COUNT(*) FILTER (WHERE enviado_em >= ${inicioDiaIso}) AS enviados_dia
+        FROM public.fila_disparos
+        WHERE status = 'enviado'
+      `;
 
-      const enviadosNaHora = horaRes.count ?? 0;
-      const enviadosHoje = diaRes.count ?? 0;
+      const enviadosNaHora =
+        config.limiteHoraEnvios > 0 ? (contagens?.enviados_hora ?? 0) : 0;
+      const enviadosHoje =
+        config.limiteDiarioEnvios > 0 ? (contagens?.enviados_dia ?? 0) : 0;
 
       if (
         config.limiteHoraEnvios > 0 &&

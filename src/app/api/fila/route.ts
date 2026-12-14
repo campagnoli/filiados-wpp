@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { isAdminOrCronAuthorized } from '@/lib/auth';
-import { supabaseAdmin } from '@/lib/supabase';
+import { getSql } from '@/lib/db';
 import { formatarMensagemOferta } from '@/services/formatador';
 import {
   detectarMarketplacePorUrl,
@@ -48,49 +48,61 @@ export async function GET(request: Request) {
         ? limitParam
         : 1000;
 
-    const montarQuery = (incluirGrupoId: boolean) => {
-      const campos = incluirGrupoId
-        ? 'id, oferta_id, grupo_id, mensagem_formatada, imagem_url, status, tentativas, erro_log, criado_em, enviado_em, historico_ofertas(titulo, marketplace, preco_anterior, ultimo_preco, menor_preco_historico, percentual_desconto, item_id, url_afiliado)'
-        : 'id, oferta_id, mensagem_formatada, imagem_url, status, tentativas, erro_log, criado_em, enviado_em, historico_ofertas(titulo, marketplace, preco_anterior, ultimo_preco, menor_preco_historico, percentual_desconto, item_id, url_afiliado)';
+    const sql = getSql();
+    const statusFiltro = isStatusValido(statusParam) ? statusParam : null;
+    const dataInicioIso = isDataIsoValida(dataInicioParam)
+      ? `${dataInicioParam}T00:00:00-03:00`
+      : null;
+    const dataFimIso = isDataIsoValida(dataFimParam)
+      ? `${dataFimParam}T23:59:59.999-03:00`
+      : null;
 
-      let query = supabaseAdmin
-        .from('fila_disparos')
-        .select(campos, { count: 'exact' })
-        .order('criado_em', { ascending: false })
-        .order('id', { ascending: false })
-        .limit(limit);
-
-      if (isStatusValido(statusParam)) {
-        query = query.eq('status', statusParam);
-      }
-
-      if (isDataIsoValida(dataInicioParam)) {
-        query = query.gte('criado_em', `${dataInicioParam}T00:00:00-03:00`);
-      }
-
-      if (isDataIsoValida(dataFimParam)) {
-        query = query.lte('criado_em', `${dataFimParam}T23:59:59.999-03:00`);
-      }
-
-      return query;
-    };
-
-    let { data, count, error } = await montarQuery(true);
-
-    if (error && (error.message.includes('grupo_id') || error.code === '42703')) {
-      const fallback = await montarQuery(false);
-      data = fallback.data;
-      count = fallback.count;
-      error = fallback.error;
-    }
-
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
-    }
+    const [itens, [countRow]] = await Promise.all([
+      sql`
+        SELECT
+          f.id,
+          f.oferta_id,
+          f.grupo_id,
+          f.mensagem_formatada,
+          f.imagem_url,
+          f.status,
+          f.tentativas,
+          f.erro_log,
+          f.criado_em,
+          f.enviado_em,
+          CASE
+            WHEN h.id IS NOT NULL THEN json_build_object(
+              'titulo', h.titulo,
+              'marketplace', h.marketplace,
+              'preco_anterior', h.preco_anterior,
+              'ultimo_preco', h.ultimo_preco,
+              'menor_preco_historico', h.menor_preco_historico,
+              'percentual_desconto', h.percentual_desconto,
+              'item_id', h.item_id,
+              'url_afiliado', h.url_afiliado
+            )
+            ELSE NULL
+          END AS historico_ofertas
+        FROM public.fila_disparos f
+        LEFT JOIN public.historico_ofertas h ON h.id = f.oferta_id
+        WHERE (${statusFiltro}::text IS NULL OR f.status = ${statusFiltro})
+          AND (${dataInicioIso}::timestamptz IS NULL OR f.criado_em >= ${dataInicioIso}::timestamptz)
+          AND (${dataFimIso}::timestamptz IS NULL OR f.criado_em <= ${dataFimIso}::timestamptz)
+        ORDER BY f.criado_em DESC, f.id DESC
+        LIMIT ${limit}
+      `,
+      sql<{ total: number }[]>`
+        SELECT COUNT(*) AS total
+        FROM public.fila_disparos f
+        WHERE (${statusFiltro}::text IS NULL OR f.status = ${statusFiltro})
+          AND (${dataInicioIso}::timestamptz IS NULL OR f.criado_em >= ${dataInicioIso}::timestamptz)
+          AND (${dataFimIso}::timestamptz IS NULL OR f.criado_em <= ${dataFimIso}::timestamptz)
+      `,
+    ]);
 
     return NextResponse.json({
-      itens: data ?? [],
-      total: count ?? (data?.length ?? 0),
+      itens,
+      total: countRow?.total ?? itens.length,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Erro interno';
@@ -225,18 +237,18 @@ export async function POST(request: Request) {
       ? Math.round(((precoAnteriorValido - precoAtual) / precoAnteriorValido) * 100)
       : 0;
 
+    const sql = getSql();
     const agoraIso = new Date().toISOString();
 
-    const { data: existente, error: erroConsulta } = await supabaseAdmin
-      .from('historico_ofertas')
-      .select('id, menor_preco_historico')
-      .eq('marketplace', marketplace)
-      .eq('item_id', itemId)
-      .maybeSingle();
-
-    if (erroConsulta) {
-      return NextResponse.json({ error: erroConsulta.message }, { status: 500 });
-    }
+    const [existente] = await sql<
+      { id: number; menor_preco_historico: number }[]
+    >`
+      SELECT id, menor_preco_historico
+      FROM public.historico_ofertas
+      WHERE marketplace = ${marketplace}
+        AND item_id = ${itemId}
+      LIMIT 1
+    `;
 
     let ofertaId: number;
 
@@ -247,51 +259,57 @@ export async function POST(request: Request) {
           ? Math.min(menorAnterior, precoAtual)
           : precoAtual;
 
-      const { error: erroUpdate } = await supabaseAdmin
-        .from('historico_ofertas')
-        .update({
-          titulo,
-          url_original: urlOriginal,
-          url_afiliado: urlAfiliado,
-          imagem_url: imagemUrl,
-          preco_anterior: precoAnteriorValido,
-          ultimo_preco: precoAtual,
-          menor_preco_historico: menorAtualizado,
-          percentual_desconto: percentualDesconto,
-          atualizado_em: agoraIso,
-        })
-        .eq('id', existente.id);
-
-      if (erroUpdate) {
-        return NextResponse.json({ error: erroUpdate.message }, { status: 500 });
-      }
-      ofertaId = existente.id as number;
+      await sql`
+        UPDATE public.historico_ofertas
+        SET titulo = ${titulo},
+            url_original = ${urlOriginal},
+            url_afiliado = ${urlAfiliado},
+            imagem_url = ${imagemUrl},
+            preco_anterior = ${precoAnteriorValido},
+            ultimo_preco = ${precoAtual},
+            menor_preco_historico = ${menorAtualizado},
+            percentual_desconto = ${percentualDesconto},
+            atualizado_em = ${agoraIso}
+        WHERE id = ${existente.id}
+      `;
+      ofertaId = existente.id;
     } else {
-      const { data: inserida, error: erroInsert } = await supabaseAdmin
-        .from('historico_ofertas')
-        .insert({
+      const [inserida] = await sql<{ id: number }[]>`
+        INSERT INTO public.historico_ofertas (
           marketplace,
-          item_id: itemId,
+          item_id,
           titulo,
-          url_original: urlOriginal,
-          url_afiliado: urlAfiliado,
-          imagem_url: imagemUrl,
-          preco_anterior: precoAnteriorValido,
-          ultimo_preco: precoAtual,
-          menor_preco_historico: precoAtual,
-          percentual_desconto: percentualDesconto,
-          atualizado_em: agoraIso,
-        })
-        .select('id')
-        .single();
+          url_original,
+          url_afiliado,
+          imagem_url,
+          preco_anterior,
+          ultimo_preco,
+          menor_preco_historico,
+          percentual_desconto,
+          atualizado_em
+        ) VALUES (
+          ${marketplace},
+          ${itemId},
+          ${titulo},
+          ${urlOriginal},
+          ${urlAfiliado},
+          ${imagemUrl},
+          ${precoAnteriorValido},
+          ${precoAtual},
+          ${precoAtual},
+          ${percentualDesconto},
+          ${agoraIso}
+        )
+        RETURNING id
+      `;
 
-      if (erroInsert || !inserida) {
+      if (!inserida) {
         return NextResponse.json(
-          { error: erroInsert?.message ?? 'Falha ao salvar oferta manual.' },
+          { error: 'Falha ao salvar oferta manual.' },
           { status: 500 },
         );
       }
-      ofertaId = inserida.id as number;
+      ofertaId = inserida.id;
     }
 
     const mensagemCustom = body.mensagem_customizada?.trim();
@@ -315,20 +333,24 @@ export async function POST(request: Request) {
         },
       );
 
-    const { data: itemFila, error: erroFila } = await supabaseAdmin
-      .from('fila_disparos')
-      .insert({
-        oferta_id: ofertaId,
-        mensagem_formatada: mensagemFormatada,
-        imagem_url: imagemUrl,
-        status: 'pendente',
-      })
-      .select('id')
-      .single();
+    const [itemFila] = await sql<{ id: number }[]>`
+      INSERT INTO public.fila_disparos (
+        oferta_id,
+        mensagem_formatada,
+        imagem_url,
+        status
+      ) VALUES (
+        ${ofertaId},
+        ${mensagemFormatada},
+        ${imagemUrl},
+        'pendente'
+      )
+      RETURNING id
+    `;
 
-    if (erroFila || !itemFila) {
+    if (!itemFila) {
       return NextResponse.json(
-        { error: erroFila?.message ?? 'Falha ao inserir na fila de disparos.' },
+        { error: 'Falha ao inserir na fila de disparos.' },
         { status: 500 },
       );
     }
@@ -382,25 +404,12 @@ export async function PATCH(request: Request) {
         ? body.grupoId.trim()
         : null;
 
-    const { error } = await supabaseAdmin
-      .from('fila_disparos')
-      .update({ grupo_id: grupoId })
-      .in('id', ids);
-
-    if (error) {
-      const colunaAusente =
-        error.message.includes('grupo_id') ||
-        error.code === '42703' ||
-        error.code === 'PGRST204';
-      return NextResponse.json(
-        {
-          error: colunaAusente
-            ? 'Execute a migration 014_fila_grupo_manual.sql no SQL Editor do Supabase para salvar grupos manualmente.'
-            : error.message,
-        },
-        { status: colunaAusente ? 400 : 500 },
-      );
-    }
+    const sql = getSql();
+    await sql`
+      UPDATE public.fila_disparos
+      SET grupo_id = ${grupoId}
+      WHERE id = ANY(${ids})
+    `;
 
     return NextResponse.json({ status: 'ok', atualizadosIds: ids, grupoId });
   } catch (error) {
@@ -420,6 +429,8 @@ export async function DELETE(request: Request) {
     const idsParam = searchParams.get('ids');
     const statusParam = searchParams.get('status');
 
+    const sql = getSql();
+
     if (idsParam) {
       const ids = Array.from(
         new Set(
@@ -434,14 +445,10 @@ export async function DELETE(request: Request) {
         return NextResponse.json({ error: 'IDs inválidos.' }, { status: 400 });
       }
 
-      const { error } = await supabaseAdmin
-        .from('fila_disparos')
-        .delete()
-        .in('id', ids);
-
-      if (error) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
-      }
+      await sql`
+        DELETE FROM public.fila_disparos
+        WHERE id = ANY(${ids})
+      `;
 
       return NextResponse.json({ status: 'ok', removidosIds: ids });
     }
@@ -452,27 +459,19 @@ export async function DELETE(request: Request) {
         return NextResponse.json({ error: 'ID inválido.' }, { status: 400 });
       }
 
-      const { error } = await supabaseAdmin
-        .from('fila_disparos')
-        .delete()
-        .eq('id', id);
-
-      if (error) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
-      }
+      await sql`
+        DELETE FROM public.fila_disparos
+        WHERE id = ${id}
+      `;
 
       return NextResponse.json({ status: 'ok', removidoId: id });
     }
 
     if (isStatusValido(statusParam)) {
-      const { error } = await supabaseAdmin
-        .from('fila_disparos')
-        .delete()
-        .eq('status', statusParam);
-
-      if (error) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
-      }
+      await sql`
+        DELETE FROM public.fila_disparos
+        WHERE status = ${statusParam}
+      `;
 
       return NextResponse.json({ status: 'ok', limpoStatus: statusParam });
     }

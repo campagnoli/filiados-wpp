@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
-import { getAuthenticatedAdmin } from '@/lib/auth';
-import { supabaseAdmin } from '@/lib/supabase';
+import { getAuthenticatedAdmin, hashPassword } from '@/lib/auth';
+import { getSql } from '@/lib/db';
 
 export async function POST(request: Request) {
   const admin = await getAuthenticatedAdmin(request);
@@ -19,21 +19,15 @@ export async function POST(request: Request) {
       );
     }
 
-    const { data: userRes } = await supabaseAdmin.auth.admin.getUserById(admin.id);
-    const metadataAtual = userRes?.user?.user_metadata ?? {};
+    const sql = getSql();
+    const senhaHash = hashPassword(password);
 
-    const { error } = await supabaseAdmin.auth.admin.updateUserById(admin.id, {
-      password,
-      user_metadata: {
-        ...metadataAtual,
-        role: 'admin',
-        must_change_password: false,
-      },
-    });
-
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
-    }
+    await sql`
+      UPDATE public.usuarios
+      SET senha_hash = ${senhaHash},
+          must_change_password = false
+      WHERE id = ${admin.id}
+    `;
 
     return NextResponse.json({ status: 'ok' });
   } catch (error) {

@@ -8,7 +8,10 @@ export async function POST() {
     value: '',
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
+    secure:
+      process.env.COOKIE_SECURE === 'true' ||
+      (process.env.COOKIE_SECURE !== 'false' &&
+        process.env.NODE_ENV === 'production'),
     path: '/',
     maxAge: 0,
   });

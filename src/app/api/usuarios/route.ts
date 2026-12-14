@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server';
-import { getAuthenticatedAdmin, isCronAuthorized } from '@/lib/auth';
-import { supabaseAdmin } from '@/lib/supabase';
+import {
+  getAuthenticatedAdmin,
+  hashPassword,
+  isCronAuthorized,
+} from '@/lib/auth';
+import { getSql } from '@/lib/db';
 
 async function autorizar(request: Request) {
   const admin = await getAuthenticatedAdmin(request);
@@ -18,21 +22,28 @@ export async function GET(request: Request) {
   }
 
   try {
-    const { data, error } = await supabaseAdmin.auth.admin.listUsers({
-      page: 1,
-      perPage: 100,
-    });
+    const sql = getSql();
+    const rows = await sql<
+      {
+        id: string;
+        email: string;
+        role: string;
+        criado_em: string;
+        ultimo_login_em: string | null;
+      }[]
+    >`
+      SELECT id, email, role, criado_em, ultimo_login_em
+      FROM public.usuarios
+      ORDER BY criado_em ASC
+      LIMIT 100
+    `;
 
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
-    }
-
-    const usuarios = (data.users ?? []).map((u) => ({
+    const usuarios = rows.map((u) => ({
       id: u.id,
-      email: u.email ?? '',
-      role: 'admin',
-      criadoEm: u.created_at,
-      ultimoLoginEm: u.last_sign_in_at ?? null,
+      email: u.email,
+      role: u.role || 'admin',
+      criadoEm: u.criado_em,
+      ultimoLoginEm: u.ultimo_login_em ?? null,
     }));
 
     return NextResponse.json({ usuarios });
@@ -68,31 +79,35 @@ export async function POST(request: Request) {
       );
     }
 
-    const { data, error } = await supabaseAdmin.auth.admin.createUser({
-      email,
-      password,
-      email_confirm: true,
-      user_metadata: { role: 'admin', must_change_password: true },
-    });
+    const sql = getSql();
+    const senhaHash = hashPassword(password);
 
-    if (error || !data.user) {
-      return NextResponse.json(
-        { error: error?.message ?? 'Erro ao criar usuário.' },
-        { status: 400 },
-      );
-    }
+    const [created] = await sql<
+      { id: string; email: string; role: string; criado_em: string }[]
+    >`
+      INSERT INTO public.usuarios (email, senha_hash, role, must_change_password)
+      VALUES (${email}, ${senhaHash}, 'admin', true)
+      RETURNING id, email, role, criado_em
+    `;
 
     return NextResponse.json({
       status: 'ok',
       usuario: {
-        id: data.user.id,
-        email: data.user.email ?? email,
-        role: 'admin',
-        criadoEm: data.user.created_at,
+        id: created.id,
+        email: created.email,
+        role: created.role,
+        criadoEm: created.criado_em,
         ultimoLoginEm: null,
       },
     });
   } catch (error) {
+    const pgErr = error as { code?: string; message?: string };
+    if (pgErr?.code === '23505') {
+      return NextResponse.json(
+        { error: 'Já existe um usuário cadastrado com este e-mail.' },
+        { status: 400 },
+      );
+    }
     const message = error instanceof Error ? error.message : 'Erro interno';
     return NextResponse.json({ error: message }, { status: 500 });
   }
@@ -122,10 +137,8 @@ export async function DELETE(request: Request) {
       );
     }
 
-    const { error } = await supabaseAdmin.auth.admin.deleteUser(id);
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
-    }
+    const sql = getSql();
+    await sql`DELETE FROM public.usuarios WHERE id = ${id}`;
 
     return NextResponse.json({ status: 'ok', removidoId: id });
   } catch (error) {
