@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { hashResetToken } from '@/lib/auth';
 import { getSql } from '@/lib/db';
+import { sendPasswordResetEmail } from '@/lib/mailer';
 
 export async function POST(request: Request) {
   try {
@@ -32,18 +33,18 @@ export async function POST(request: Request) {
         WHERE id = ${user.id}
       `;
 
-      const origin =
-        request.headers.get('origin') || new URL(request.url).origin;
-      const resetUrl = `${origin}/redefinir-senha?token_hash=${rawToken}`;
-      console.info(
-        `[Auth] Link de redefinição gerado para ${email} (válido por 1h): ${resetUrl}`,
-      );
+      const baseUrl = (
+        process.env.NEXT_PUBLIC_APP_URL || 'https://achados.campagnoli.app.br'
+      ).replace(/\/+$/, '');
+      const resetUrl = `${baseUrl}/redefinir-senha?token_hash=${rawToken}`;
+
+      await sendPasswordResetEmail({ to: email, resetUrl });
     }
 
     return NextResponse.json({
       status: 'ok',
       message:
-        'Se o e-mail estiver cadastrado, um link de redefinição válido por 1 hora foi gerado (consulte os logs do servidor caso não haja SMTP configurado).',
+        'Se o e-mail estiver cadastrado, enviaremos um link de redefinição válido por 1 hora. Verifique sua caixa de entrada e spam.',
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Erro interno';
