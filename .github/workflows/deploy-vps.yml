@@ -15,7 +15,18 @@ jobs:
     name: Deploy via SSH to Production VPS
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
       - name: Execute remote deploy script via SSH
+        id: deploy
         uses: appleboy/ssh-action@v1
         with:
           host: ${{ secrets.VPS_HOST }}
@@ -23,3 +34,178 @@ jobs:
           key: ${{ secrets.VPS_SSH_KEY }}
           script_stop: true
           script: /opt/stack/deploy-achados.sh
+
+      - name: Prepare WhatsApp deploy report
+        id: prepare_report
+        if: always()
+        env:
+          DEPLOY_STATUS: ${{ steps.deploy.outcome }}
+          DEPLOY_BEFORE_SHA: ${{ github.event.before }}
+          DEPLOY_COMMIT_SHA: ${{ github.sha }}
+          DEPLOY_BRANCH: ${{ github.ref_name }}
+          DEPLOY_AUTHOR: ${{ github.actor }}
+          DEPLOY_TRIGGER: ${{ github.event_name }}
+          DEPLOY_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DEPLOY_NOTIFY_NUMBER: ${{ secrets.DEPLOY_NOTIFY_NUMBER || '5511966239122' }}
+          DEPLOY_NOTIFY_NAME: ${{ secrets.DEPLOY_NOTIFY_NAME || 'Gabriel Campagnoli' }}
+        run: |
+          node scripts/notificar-deploy-whatsapp.mjs --write-file /tmp/deploy-whatsapp-msg.txt --dry-run
+          MSG_B64=$(base64 -w 0 /tmp/deploy-whatsapp-msg.txt)
+          echo "msg_b64=${MSG_B64}" >> "$GITHUB_OUTPUT"
+
+      - name: Send WhatsApp notification (direct Evolution API)
+        id: notify_direct
+        if: always()
+        continue-on-error: true
+        env:
+          DEPLOY_STATUS: ${{ steps.deploy.outcome }}
+          DEPLOY_BEFORE_SHA: ${{ github.event.before }}
+          DEPLOY_COMMIT_SHA: ${{ github.sha }}
+          DEPLOY_BRANCH: ${{ github.ref_name }}
+          DEPLOY_AUTHOR: ${{ github.actor }}
+          DEPLOY_TRIGGER: ${{ github.event_name }}
+          DEPLOY_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DEPLOY_NOTIFY_NUMBER: ${{ secrets.DEPLOY_NOTIFY_NUMBER || '5511966239122' }}
+          DEPLOY_NOTIFY_NAME: ${{ secrets.DEPLOY_NOTIFY_NAME || 'Gabriel Campagnoli' }}
+          EVOLUTION_API_URL: ${{ secrets.EVOLUTION_API_URL }}
+          EVOLUTION_API_KEY: ${{ secrets.EVOLUTION_API_KEY }}
+          EVOLUTION_INSTANCE: ${{ secrets.EVOLUTION_INSTANCE }}
+        run: |
+          if [ -n "$EVOLUTION_API_URL" ] && [ -n "$EVOLUTION_API_KEY" ] && [ -n "$EVOLUTION_INSTANCE" ]; then
+            node scripts/notificar-deploy-whatsapp.mjs
+            echo "sent=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Evolution API secrets não definidos no GitHub; usando fallback via VPS."
+            echo "sent=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Send WhatsApp notification (fallback via VPS Evolution API)
+        if: always() && steps.notify_direct.outputs.sent != 'true'
+        continue-on-error: true
+        uses: appleboy/ssh-action@v1
+        env:
+          MSG_B64: ${{ steps.prepare_report.outputs.msg_b64 }}
+          DEPLOY_NOTIFY_NUMBER: ${{ secrets.DEPLOY_NOTIFY_NUMBER || '5511966239122' }}
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          envs: MSG_B64,DEPLOY_NOTIFY_NUMBER
+          script_stop: false
+          script: |
+            set -u
+            NOTIFY_NUMBER="${DEPLOY_NOTIFY_NUMBER:-5511966239122}"
+            MSG_FILE="/tmp/achados-deploy-msg.txt"
+            printf '%s' "$MSG_B64" | base64 -d > "$MSG_FILE"
+
+            load_env_file() {
+              f="$1"
+              [ -f "$f" ] || return 0
+              while IFS='=' read -r k v; do
+                case "$k" in
+                  EVOLUTION_API_URL|EVOLUTION_API_KEY|EVOLUTION_INSTANCE|EVOLUTION_INSTANCE_NAME)
+                    v=$(printf '%s' "$v" | tr -d '\r' | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//")
+                    if [ -z "$(eval echo \$$k 2>/dev/null || true)" ] && [ -n "$v" ]; then
+                      export "$k=$v"
+                    fi
+                    ;;
+                esac
+              done < "$f"
+            }
+
+            EVOLUTION_API_URL=""
+            EVOLUTION_API_KEY=""
+            EVOLUTION_INSTANCE=""
+            EVOLUTION_INSTANCE_NAME=""
+
+            for env_path in \
+              /opt/stack/.env \
+              /opt/stack/achados/.env \
+              /opt/stack/filiados-wpp/.env \
+              /opt/achados/.env \
+              /opt/filiados-wpp/.env
+            do
+              load_env_file "$env_path"
+            done
+
+            APP_CONTAINER=$(docker ps -a --format '{{.Names}}' 2>/dev/null | grep -Ei 'achad|filiad' | head -n 1 || true)
+            if [ -n "$APP_CONTAINER" ] && { [ -z "$EVOLUTION_API_URL" ] || [ -z "$EVOLUTION_API_KEY" ] || [ -z "${EVOLUTION_INSTANCE:-$EVOLUTION_INSTANCE_NAME}" ]; }; then
+              while IFS='=' read -r k v; do
+                case "$k" in
+                  EVOLUTION_API_URL|EVOLUTION_API_KEY|EVOLUTION_INSTANCE|EVOLUTION_INSTANCE_NAME)
+                    if [ -z "$(eval echo \$$k 2>/dev/null || true)" ] && [ -n "$v" ]; then
+                      export "$k=$v"
+                    fi
+                    ;;
+                esac
+              done <<EOF
+            $(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$APP_CONTAINER" 2>/dev/null || true)
+            EOF
+            fi
+
+            EVO_INSTANCE="${EVOLUTION_INSTANCE:-$EVOLUTION_INSTANCE_NAME}"
+            if [ -z "$EVOLUTION_API_KEY" ] || [ -z "$EVO_INSTANCE" ]; then
+              echo "Aviso: variáveis EVOLUTION_API_KEY ou EVOLUTION_INSTANCE não encontradas na VPS."
+              rm -f "$MSG_FILE"
+              exit 1
+            fi
+
+            EVO_URL="${EVOLUTION_API_URL:-http://127.0.0.1:8080}"
+            EVO_HOST_URL=$(printf '%s' "$EVO_URL" | sed -E 's#https?://evolution-api(:[0-9]+)?#http://127.0.0.1\1#')
+
+            send_with_python() {
+              target_url="$1"
+              python3 - "$target_url" "$EVOLUTION_API_KEY" "$EVO_INSTANCE" "$NOTIFY_NUMBER" "$MSG_FILE" <<'PY'
+            import json, sys, urllib.parse, urllib.request
+            base_url, api_key, instance, number, msg_file = sys.argv[1:6]
+            text = open(msg_file, 'r', encoding='utf-8').read()
+            url = f"{base_url.rstrip('/')}/message/sendText/{urllib.parse.quote(instance, safe='')}"
+            payload = json.dumps({"number": number, "text": text, "delay": 1200}).encode('utf-8')
+            req = urllib.request.Request(
+                url,
+                data=payload,
+                headers={"Content-Type": "application/json", "apikey": api_key},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                print(f"Evolution API HTTP {resp.status} ({base_url})")
+            PY
+            }
+
+            SENT=0
+            if command -v python3 >/dev/null 2>&1; then
+              if send_with_python "$EVO_HOST_URL"; then
+                SENT=1
+              elif [ "$EVO_HOST_URL" != "$EVO_URL" ] && send_with_python "$EVO_URL"; then
+                SENT=1
+              fi
+            fi
+
+            if [ "$SENT" -ne 1 ] && [ -n "$APP_CONTAINER" ]; then
+              docker exec -i \
+                -e EVOLUTION_API_URL="$EVO_URL" \
+                -e EVOLUTION_API_KEY="$EVOLUTION_API_KEY" \
+                -e EVOLUTION_INSTANCE="$EVO_INSTANCE" \
+                -e NOTIFY_NUMBER="$NOTIFY_NUMBER" \
+                "$APP_CONTAINER" node -e '
+                  const fs = require("fs");
+                  const text = fs.readFileSync(0, "utf8");
+                  const base = (process.env.EVOLUTION_API_URL || "").replace(/\/+$/, "");
+                  const inst = encodeURIComponent(process.env.EVOLUTION_INSTANCE || "");
+                  fetch(`${base}/message/sendText/${inst}`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", apikey: process.env.EVOLUTION_API_KEY || "" },
+                    body: JSON.stringify({ number: process.env.NOTIFY_NUMBER, text, delay: 1200 }),
+                  }).then(async (r) => {
+                    if (!r.ok) { console.error("HTTP", r.status, await r.text()); process.exit(1); }
+                    console.log("Notificação enviada via container:", r.status);
+                  }).catch((e) => { console.error(e); process.exit(1); });
+                ' < "$MSG_FILE" && SENT=1
+            fi
+
+            rm -f "$MSG_FILE"
+            if [ "$SENT" -ne 1 ]; then
+              echo "Falha ao enviar notificação de deploy via VPS."
+              exit 1
+            fi
+            echo "Notificação de deploy enviada com sucesso para +${NOTIFY_NUMBER}!"
