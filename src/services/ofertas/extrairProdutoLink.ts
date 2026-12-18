@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
   buildAffiliateUrlMercadoLivre,
+  consultarProdutoCatalogoMercadoLivre,
   obterAccessTokenMercadoLivre,
 } from '@/services/marketplaces/mercadolivre';
 import type { Marketplace } from '@/types/ofertas';
@@ -380,12 +381,25 @@ async function buscarHtmlPagina(urlStr: string): Promise<DadosHtmlExtraidos | nu
 
 async function consultarApiMercadoLivre(mlbId: string): Promise<{
   titulo: string;
-  preco_atual: number;
+  preco_atual: number | null;
   preco_anterior: number | null;
   imagem_url: string | null;
   permalink: string;
 } | null> {
   try {
+    // 1. Tenta primeiro a API oficial de Catálogo (/products/{id}), que retorna título limpo e foto HD
+    const produtoCatalogo = await consultarProdutoCatalogoMercadoLivre(mlbId);
+    if (produtoCatalogo) {
+      return {
+        titulo: produtoCatalogo.titulo,
+        preco_atual: produtoCatalogo.preco_atual,
+        preco_anterior: produtoCatalogo.preco_anterior,
+        imagem_url: produtoCatalogo.imagem_url,
+        permalink: produtoCatalogo.url_original,
+      };
+    }
+
+    // 2. Fallback para /items/{id} (funciona para anúncios próprios ou contas liberadas)
     const token = await obterAccessTokenMercadoLivre();
     const headers: Record<string, string> = {
       Accept: 'application/json',
@@ -412,7 +426,7 @@ async function consultarApiMercadoLivre(mlbId: string): Promise<{
       pictures?: Array<{ secure_url?: string; url?: string }>;
     };
 
-    if (!data.title || typeof data.price !== 'number' || data.price <= 0) {
+    if (!data.title) {
       return null;
     }
 
@@ -424,14 +438,21 @@ async function consultarApiMercadoLivre(mlbId: string): Promise<{
         .replace(/-I\.(jpg|jpeg|webp)$/i, '-O.$1') ??
       null;
 
+    const precoAtual =
+      typeof data.price === 'number' && data.price > 0
+        ? Number(data.price.toFixed(2))
+        : null;
+
     const precoAnterior =
-      typeof data.original_price === 'number' && data.original_price > data.price
+      typeof data.original_price === 'number' &&
+      precoAtual &&
+      data.original_price > precoAtual
         ? Number(data.original_price.toFixed(2))
         : null;
 
     return {
       titulo: data.title.trim(),
-      preco_atual: Number(data.price.toFixed(2)),
+      preco_atual: precoAtual,
       preco_anterior: precoAnterior,
       imagem_url: picture,
       permalink: (data.permalink ?? '').split('?')[0],

@@ -1,6 +1,8 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { CatalogoMercadoLivrePanel } from '@/components/CatalogoMercadoLivrePanel';
+import type { ProdutoCatalogoML } from '@/services/marketplaces/mercadolivre';
 import type { Marketplace } from '@/types/ofertas';
 
 interface AdicionarLinkManualCardProps {
@@ -59,6 +61,7 @@ export function AdicionarLinkManualCard({
   const [editarMensagemLivre, setEditarMensagemLivre] = useState(false);
 
   const [expandido, setExpandido] = useState(false);
+  const [mostrarCatalogoMl, setMostrarCatalogoMl] = useState(false);
   const [extraindo, setExtraindo] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const [avisos, setAvisos] = useState<string[]>([]);
@@ -131,6 +134,34 @@ export function AdicionarLinkManualCard({
     setEditarMensagemLivre(false);
     setAvisos([]);
     setErro(null);
+  }
+
+  function handleSelecionarCatalogoMl(produto: ProdutoCatalogoML) {
+    setMarketplace('mercadolivre');
+    setItemId(`manual:${produto.id}`);
+    setUrl(produto.url_original);
+    setUrlAfiliado(produto.url_afiliado);
+    setTitulo(produto.titulo);
+    setImagemUrl(produto.imagem_url ?? '');
+    setPrecoAtual(
+      produto.preco_atual ? String(produto.preco_atual).replace('.', ',') : '',
+    );
+    setPrecoAnterior(
+      produto.preco_anterior
+        ? String(produto.preco_anterior).replace('.', ',')
+        : '',
+    );
+    setErro(null);
+    setSucesso(null);
+    setAvisos(
+      produto.preco_atual
+        ? []
+        : [
+            'Produto preenchido pelo Catálogo oficial do Mercado Livre. Confira o preço atual no ML e informe abaixo para entrar na fila.',
+          ],
+    );
+    setMostrarCatalogoMl(false);
+    setExpandido(true);
   }
 
   async function handleExtrairLink() {
@@ -261,14 +292,34 @@ export function AdicionarLinkManualCard({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setExpandido((v) => !v)}
-          className="self-start rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-50 sm:self-auto"
-        >
-          {expandido ? 'Recolher campos' : 'Preencher manualmente'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => setMostrarCatalogoMl((v) => !v)}
+            className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+              mostrarCatalogoMl
+                ? 'border-yellow-400 bg-yellow-100 text-yellow-900'
+                : 'border-yellow-300 bg-yellow-50 text-yellow-900 hover:bg-yellow-100'
+            }`}
+          >
+            {mostrarCatalogoMl ? 'Fechar Catálogo ML' : 'Explorar Catálogo ML'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setExpandido((v) => !v)}
+            className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-50"
+          >
+            {expandido ? 'Recolher campos' : 'Preencher manualmente'}
+          </button>
+        </div>
       </div>
+
+      {mostrarCatalogoMl && (
+        <CatalogoMercadoLivrePanel
+          onSelecionarProduto={handleSelecionarCatalogoMl}
+        />
+      )}
 
       {/* Campo principal de Link */}
       <div className="flex flex-col gap-2 sm:flex-row">

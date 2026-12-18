@@ -14,6 +14,71 @@ interface MercadoLivreSearchResponse {
   results?: MercadoLivreSearchItem[];
 }
 
+interface MercadoLivreProductPicture {
+  id?: string;
+  url?: string;
+}
+
+interface MercadoLivreCatalogProductRaw {
+  id?: string;
+  catalog_product_id?: string;
+  status?: string;
+  name?: string;
+  family_name?: string;
+  domain_id?: string;
+  permalink?: string;
+  pictures?: MercadoLivreProductPicture[];
+  buy_box_winner?: {
+    item_id?: string;
+    price?: number;
+    original_price?: number | null;
+  } | null;
+}
+
+interface MercadoLivreProductSearchResponse {
+  results?: MercadoLivreCatalogProductRaw[];
+}
+
+interface MercadoLivreHighlightsResponse {
+  content?: Array<{
+    id?: string;
+    position?: number;
+    type?: string;
+  }>;
+}
+
+interface MercadoLivreTrendRaw {
+  keyword?: string;
+  url?: string;
+}
+
+export interface ProdutoCatalogoML {
+  id: string;
+  titulo: string;
+  imagem_url: string | null;
+  url_original: string;
+  url_afiliado: string;
+  domain_id: string | null;
+  preco_atual: number | null;
+  preco_anterior: number | null;
+}
+
+export interface TendenciaML {
+  keyword: string;
+  url: string;
+}
+
+export const CATEGORIAS_DESTAQUE_ML = [
+  { id: 'MLB1574', nome: 'Casa, Móveis e Decoração' },
+  { id: 'MLB5726', nome: 'Eletrodomésticos' },
+  { id: 'MLB1000', nome: 'Eletrônicos, Áudio e Vídeo' },
+  { id: 'MLB1051', nome: 'Celulares e Telefones' },
+  { id: 'MLB1246', nome: 'Beleza e Cuidado Pessoal' },
+  { id: 'MLB1384', nome: 'Bebês' },
+  { id: 'MLB1276', nome: 'Esportes e Fitness' },
+  { id: 'MLB1648', nome: 'Informática' },
+] as const;
+
 interface MercadoLivreTokenCache {
   token: string;
   expiresAtMs: number;
@@ -53,7 +118,9 @@ export async function obterAccessTokenMercadoLivre(): Promise<string | null> {
     });
 
     if (!res.ok) {
-      console.warn(`[MercadoLivre] Falha ao gerar token OAuth (HTTP ${res.status}).`);
+      console.warn(
+        `[MercadoLivre] Falha ao gerar token OAuth (HTTP ${res.status}).`,
+      );
       return null;
     }
 
@@ -101,14 +168,256 @@ function formatHighResImage(thumbnail: string | undefined): string | null {
     .replace(/-I\.(jpg|jpeg|webp)$/i, '-O.$1');
 }
 
+function mapCatalogProduct(
+  raw: MercadoLivreCatalogProductRaw,
+): ProdutoCatalogoML | null {
+  const id = (raw.id ?? raw.catalog_product_id)?.trim();
+  const titulo = (raw.name ?? raw.family_name)?.trim();
+  if (!id || !titulo) {
+    return null;
+  }
+
+  const imagem = formatHighResImage(raw.pictures?.[0]?.url);
+  const urlOriginal =
+    raw.permalink && raw.permalink.startsWith('http')
+      ? raw.permalink.split('?')[0]
+      : `https://www.mercadolivre.com.br/p/${id}`;
+
+  const precoAtual =
+    typeof raw.buy_box_winner?.price === 'number' &&
+    raw.buy_box_winner.price > 0
+      ? Number(raw.buy_box_winner.price.toFixed(2))
+      : null;
+
+  const precoAnterior =
+    typeof raw.buy_box_winner?.original_price === 'number' &&
+    precoAtual &&
+    raw.buy_box_winner.original_price > precoAtual
+      ? Number(raw.buy_box_winner.original_price.toFixed(2))
+      : null;
+
+  return {
+    id,
+    titulo,
+    imagem_url: imagem,
+    url_original: urlOriginal,
+    url_afiliado: buildAffiliateUrlMercadoLivre(urlOriginal),
+    domain_id: raw.domain_id ?? null,
+    preco_atual: precoAtual,
+    preco_anterior: precoAnterior,
+  };
+}
+
+/**
+ * Consulta um produto no Catálogo oficial do Mercado Livre (`GET /products/{id}`).
+ * Retorna título limpo, imagem HD (1200x1200) e link de afiliado.
+ */
+export async function consultarProdutoCatalogoMercadoLivre(
+  mlbId: string,
+): Promise<ProdutoCatalogoML | null> {
+  const accessToken = await obterAccessTokenMercadoLivre();
+  if (!accessToken) {
+    return null;
+  }
+
+  try {
+    const res = await fetch(
+      `https://api.mercadolibre.com/products/${encodeURIComponent(mlbId)}`,
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+          'User-Agent': 'GestaoTataPromos/1.0',
+        },
+        signal: AbortSignal.timeout(7000),
+      },
+    );
+
+    if (!res.ok) {
+      return null;
+    }
+
+    const raw = (await res.json()) as MercadoLivreCatalogProductRaw;
+    if (raw.status && raw.status !== 'active') {
+      return null;
+    }
+
+    return mapCatalogProduct(raw);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Busca produtos ativos no Catálogo oficial do Mercado Livre (`GET /products/search`).
+ */
+export async function buscarCatalogoMercadoLivre(
+  termo: string,
+  limit = 12,
+): Promise<ProdutoCatalogoML[]> {
+  const q = termo.trim();
+  if (!q) {
+    return [];
+  }
+
+  const accessToken = await obterAccessTokenMercadoLivre();
+  if (!accessToken) {
+    return [];
+  }
+
+  const clampedLimit = Math.max(1, Math.min(20, Math.round(limit)));
+  const url = `https://api.mercadolibre.com/products/search?status=active&site_id=MLB&q=${encodeURIComponent(q)}&limit=${clampedLimit}`;
+
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+        'User-Agent': 'GestaoTataPromos/1.0',
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+
+    if (!res.ok) {
+      console.warn(
+        `[MercadoLivre] Falha HTTP ${res.status} ao buscar catálogo para "${q}".`,
+      );
+      return [];
+    }
+
+    const data = (await res.json()) as MercadoLivreProductSearchResponse;
+    const results = Array.isArray(data.results) ? data.results : [];
+
+    return results
+      .map(mapCatalogProduct)
+      .filter((item): item is ProdutoCatalogoML => item !== null);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn(`[MercadoLivre] Erro ao buscar catálogo "${q}": ${message}`);
+    return [];
+  }
+}
+
+/**
+ * Lista os termos em alta no Mercado Livre Brasil (`GET /trends/MLB`).
+ */
+export async function listarTendenciasMercadoLivre(
+  limit = 12,
+): Promise<TendenciaML[]> {
+  const accessToken = await obterAccessTokenMercadoLivre();
+  if (!accessToken) {
+    return [];
+  }
+
+  try {
+    const res = await fetch('https://api.mercadolibre.com/trends/MLB', {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+        'User-Agent': 'GestaoTataPromos/1.0',
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+
+    if (!res.ok) {
+      return [];
+    }
+
+    const data = (await res.json()) as MercadoLivreTrendRaw[];
+    if (!Array.isArray(data)) {
+      return [];
+    }
+
+    return data
+      .filter(
+        (t): t is { keyword: string; url: string } =>
+          typeof t.keyword === 'string' &&
+          t.keyword.trim().length > 0 &&
+          typeof t.url === 'string',
+      )
+      .slice(0, Math.max(1, Math.min(20, limit)))
+      .map((t) => ({
+        keyword: t.keyword.trim(),
+        url: t.url.trim(),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Lista os produtos mais vendidos de uma categoria do Mercado Livre Brasil
+ * combinando `GET /highlights/MLB/category/{id}` + `GET /products/{id}`.
+ */
+export async function listarMaisVendidosMercadoLivre(
+  categoryId: string,
+  limit = 10,
+): Promise<ProdutoCatalogoML[]> {
+  const accessToken = await obterAccessTokenMercadoLivre();
+  if (!accessToken) {
+    return [];
+  }
+
+  const cat = categoryId.trim() || 'MLB1574';
+  const clampedLimit = Math.max(1, Math.min(15, Math.round(limit)));
+
+  try {
+    const res = await fetch(
+      `https://api.mercadolibre.com/highlights/MLB/category/${encodeURIComponent(cat)}`,
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+          'User-Agent': 'GestaoTataPromos/1.0',
+        },
+        signal: AbortSignal.timeout(8000),
+      },
+    );
+
+    if (!res.ok) {
+      return [];
+    }
+
+    const data = (await res.json()) as MercadoLivreHighlightsResponse;
+    const productIds = (data.content ?? [])
+      .filter((entry) => entry.type === 'PRODUCT' && typeof entry.id === 'string')
+      .map((entry) => entry.id as string)
+      .slice(0, clampedLimit);
+
+    if (productIds.length === 0) {
+      return [];
+    }
+
+    const produtos = await Promise.all(
+      productIds.map((id) => consultarProdutoCatalogoMercadoLivre(id)),
+    );
+
+    return produtos.filter((p): p is ProdutoCatalogoML => p !== null);
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Captura ofertas com desconto real na API do Mercado Livre (MLB).
- * Suporta autenticação OAuth oficial via ML_CLIENT_ID/ML_CLIENT_SECRET ou ML_ACCESS_TOKEN.
+ *
+ * Nota: o Mercado Livre restringiu o endpoint público `/sites/MLB/search` (HTTP 403)
+ * para aplicações padrão e não expõe preço de terceiros em `/products/{id}`.
+ * Por padrão, o cron automático evita chamadas 403 desnecessárias e retorna `[]`;
+ * defina `ML_ENABLE_LEGACY_SEARCH=true` caso a conta tenha liberação comercial para `/sites/MLB/search`.
  */
 export async function capturarMercadoLivre(
   termo: string,
   descontoMinimo = DESCONTO_MINIMO_PERCENTUAL,
 ): Promise<OfertaCapturada[]> {
+  if (process.env.ML_ENABLE_LEGACY_SEARCH !== 'true') {
+    return [];
+  }
+
   const url = `https://api.mercadolibre.com/sites/MLB/search?q=${encodeURIComponent(termo)}&limit=20&sort=relevance`;
   const accessToken = await obterAccessTokenMercadoLivre();
 
@@ -130,11 +439,7 @@ export async function capturarMercadoLivre(
 
     if (!response.ok) {
       console.warn(
-        `[MercadoLivre] Falha HTTP ${response.status} para termo "${termo}".${
-          response.status === 403 && !accessToken
-            ? ' Configure ML_CLIENT_ID e ML_CLIENT_SECRET (OAuth) para autorizar a API.'
-            : ''
-        }`,
+        `[MercadoLivre] Falha HTTP ${response.status} para termo "${termo}".`,
       );
       return [];
     }
